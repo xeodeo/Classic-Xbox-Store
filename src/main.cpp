@@ -725,8 +725,7 @@ void drawFooter(const Ui& ui, const char* left)
         x = 110;
         x = hint(x, y, "A", 0xFF3FB53F, tr(Msg::HintTest));
         x = hint(x, y, "Y", 0xFFE0B419, tr(Msg::HintProxies));
-        x = hint(x, y, "B", 0xFFD03A3A, tr(Msg::HintBack));
-        hint(x, y, "Back", 0xFF707070, tr(Msg::HintExit));
+        hint(x, y, "B", 0xFFD03A3A, tr(Msg::HintBack));
         return;
     } else if (ui.view == View::Account) {
         x = 110;
@@ -748,7 +747,7 @@ void drawFooter(const Ui& ui, const char* left)
         x = hint(x, y, "X", 0xFF2F6FD0, tr(Msg::HintNetwork));
         x = hint(x, y, "Start", 0xFF707070, tr(Msg::HintAccount));
     }
-    x = hint(x, y, "Back", 0xFF707070, tr(Msg::HintExit));
+    if (ui.view == View::Store) x = hint(x, y, "Back", 0xFF707070, tr(Msg::HintExit));
 
     // Free space of each present drive.
     char space[96] = "";
@@ -1646,13 +1645,13 @@ void __cdecl main()
                 ui.view = View::Network;
             }
         }
-        // B goes back one level and never leaves the store; only BACK does
-        // (dialogs, the keyboard and the account screen clear `pressed`).
+        // B goes back one level and never leaves the store; only BACK does, and only
+        // from the store view (dialogs, the keyboard and the account screen clear `pressed`).
         if (pressed & kB) {
             if (ui.view == View::Network) ui.view = ui.before;
             else if (ui.view == View::Installed || ui.view == View::Queue) ui.view = View::Store;
         }
-        if (pressed & kBack) XLaunchNewImage(NULL, NULL);
+        if ((pressed & kBack) && ui.view == View::Store) XLaunchNewImage(NULL, NULL);
 
 #if STORE_AUTOTEST
         // Test in xemu without a controller: installs a ZIP served from the PC (a
