@@ -21,7 +21,13 @@ struct Game
 };
 
 const int kLetterCount = 27;
-const char* letterLabel(int index);      // "#", "A" ... "Z"
+// "#", "A" ... "Z"
+inline const char* letterLabel(int index)
+{
+    static const char* const kLabels[kLetterCount] = {"#", "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M",
+                                                      "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z"};
+    return index >= 0 && index < kLetterCount ? kLabels[index] : "?";
+}
 
 enum class State { Empty, Loading, Ready, Failed };
 

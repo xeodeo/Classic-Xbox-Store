@@ -103,8 +103,30 @@ static void escapes_html()
     CHECK(WebForm::htmlEscape("plain") == "plain");
 }
 
+/* A page of another site that points its name at the console sends its own name as Host. */
+static void accepts_only_an_address_as_host()
+{
+    WebForm::Head head;
+    CHECK(!WebForm::addressedByIp(head));
+    head.host = "10.0.0.174";
+    CHECK(WebForm::addressedByIp(head));
+    head.host = "10.0.0.174:80";
+    CHECK(WebForm::addressedByIp(head));
+    head.host = "evil.example";
+    CHECK(!WebForm::addressedByIp(head));
+    head.host = "10.0.0.174.evil.example";
+    CHECK(!WebForm::addressedByIp(head));
+    head.host = "1.2.3";
+    CHECK(!WebForm::addressedByIp(head));
+    head.host = "1.2.3.4:";
+    CHECK(!WebForm::addressedByIp(head));
+    head.host = "1.2.3.4444";
+    CHECK(!WebForm::addressedByIp(head));
+}
+
 int main()
 {
+    accepts_only_an_address_as_host();
     parses_post_head();
     parses_get_head_without_length();
     reads_host_and_origin();

@@ -29,16 +29,22 @@ std::optional<unsigned long long> parseNumber(const std::string& value)
     return number;
 }
 
-std::optional<SettingsFile::InstallFormat> parseFormat(const std::string& value)
-{
-    if (value == "files") return SettingsFile::InstallFormat::Files;
-    if (value == "xiso") return SettingsFile::InstallFormat::Xiso;
-    return std::nullopt;
-}
 } // namespace
 
 namespace SettingsFile
 {
+const char* formatCode(InstallFormat format)
+{
+    return format == InstallFormat::Xiso ? "xiso" : "files";
+}
+
+std::optional<InstallFormat> parseFormat(const std::string& code)
+{
+    if (code == formatCode(InstallFormat::Files)) return InstallFormat::Files;
+    if (code == formatCode(InstallFormat::Xiso)) return InstallFormat::Xiso;
+    return std::nullopt;
+}
+
 Values parse(const std::string& text)
 {
     Values values;
@@ -74,8 +80,7 @@ std::string format(const Values& values)
     if (values.language) text += std::string("language=") + Lang::code(*values.language) + "\r\n";
     if (values.lastSearch) text += "proxy_searched=" + std::to_string(*values.lastSearch) + "\r\n";
     if (values.installFormat)
-        text += std::string("install_format=") +
-                (*values.installFormat == InstallFormat::Xiso ? "xiso" : "files") + "\r\n";
+        text += std::string("install_format=") + formatCode(*values.installFormat) + "\r\n";
     return text;
 }
 } // namespace SettingsFile

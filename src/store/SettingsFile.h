@@ -11,6 +11,9 @@ namespace SettingsFile
 {
 // How a game is stored: its files in a folder, or one XISO image.
 enum class InstallFormat { Files, Xiso };
+// "files" or "xiso", as stored.
+const char* formatCode(InstallFormat format);
+std::optional<InstallFormat> parseFormat(const std::string& code);
 
 struct Values
 {

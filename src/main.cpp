@@ -4,17 +4,19 @@
 
 #include "XboxXtl.h"
 
+#include <ctype.h>
 #include <math.h>
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
 
+#include <algorithm>
 #include <optional>
 #include <string>
 #include <vector>
 
 #include "net/Http.h"
-#include "net/WebLogin.h"
+#include "net/WebServer.h"
 #include "store/Art.h"
 #include "store/Catalog.h"
 #include "store/Eta.h"
@@ -22,6 +24,7 @@
 #include "store/Route.h"
 #include "store/Settings.h"
 #include "store/Session.h"
+#include "store/WebPages.h"
 #include "system/Drives.h"
 #include "system/Files.h"
 #include "system/Log.h"
@@ -271,7 +274,7 @@ DWORD WINAPI testThread(void*)
         InterlockedExchange(&g_testRunning, 0);
         return 0;
     }
-    WebLogin::start();
+    WebServer::start();
 
     g_archive = ArchiveState::Checking;
     unsigned long address = 0;
@@ -1502,6 +1505,198 @@ void draw(Ui& ui, DWORD now)
 
 } // namespace
 
+namespace {
+
+// The web page reaches the same state and actions as the controller.
+bool acceptingLogin(const Ui& ui)
+{
+    return ui.view == View::Settings && ui.accountStep == 0;
+}
+
+std::vector<WebPages::DriveSpace> webDrives()
+{
+    std::vector<WebPages::DriveSpace> list;
+    if (!g_drivesReady) return list;
+    const Drives::Drive* d = Drives::drives();
+    for (int i = 0; i < Drives::kDriveCount; ++i)
+        if (d[i].present) list.push_back(WebPages::DriveSpace{d[i].letter, d[i].freeBytes});
+    return list;
+}
+
+bool drivePresent(char letter)
+{
+    for (const WebPages::DriveSpace& d : webDrives())
+        if (d.letter == letter) return true;
+    return false;
+}
+
+WebServer::Response webPage(WebPages::Section section, std::string content, std::optional<int> refreshSeconds)
+{
+    return WebServer::Html{WebPages::document({section, queueStatus(), std::move(content), refreshSeconds})};
+}
+
+bool queued(const std::string& file)
+{
+    for (const DownloadQueue::Entry& e : g_queue.entries())
+        if (e.game.file == file) return true;
+    return false;
+}
+
+std::string lower(const std::string& text)
+{
+    std::string out = text;
+    for (char& c : out) c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
+    return out;
+}
+
+// Rows of one search page: a short search must not build a page of the whole catalog.
+const size_t kMaxSearchRows = 200;
+
+WebServer::Response webCatalog(const WebRequest::ShowCatalog& request)
+{
+    WebPages::CatalogView view;
+    view.letter = request.letter.value_or(1);   // A, as the console starts
+    view.drives = webDrives();
+    view.drive = request.drive && drivePresent(*request.drive) ? *request.drive : bestDrive();
+    view.self = "/?letter=" + std::to_string(view.letter) + "&drive=" + std::string(1, view.drive);
+    std::vector<Catalog::Game> games;
+    std::string message;
+    std::optional<int> refresh;
+    if (request.search) {
+        view.self += "&q=" + Catalog::urlEncode(*request.search);
+        // Only letters loaded so far: searching never starts downloads of the lists.
+        WebPages::SearchResult result{*request.search, 0, false};
+        const std::string wanted = lower(*request.search);
+        for (int letter = 0; letter < Catalog::kLetterCount && !result.cut; ++letter) {
+            if (Catalog::snapshot(letter, games, message) != Catalog::State::Ready) continue;
+            ++result.lettersSearched;
+            for (const Catalog::Game& g : games) {
+                if (lower(g.title).find(wanted) == std::string::npos) continue;
+                if (view.rows.size() == kMaxSearchRows) {
+                    result.cut = true;
+                    break;
+                }
+                view.rows.push_back({letter, g, queued(g.file)});
+            }
+        }
+        view.list = result;
+    } else {
+        const Catalog::State state = Catalog::snapshot(view.letter, games, message);
+        if (state == Catalog::State::Empty) Catalog::request(view.letter);
+        if (state == Catalog::State::Empty || state == Catalog::State::Loading) refresh = 3;
+        for (const Catalog::Game& g : games) view.rows.push_back({view.letter, g, queued(g.file)});
+        view.list = WebPages::LetterList{state, message};
+    }
+    return webPage(WebPages::Section::Catalog, WebPages::catalog(view), refresh);
+}
+
+WebServer::Response webAdd(Ui& ui, const WebRequest::AddToQueue& request, DWORD now)
+{
+    std::vector<Catalog::Game> games;
+    std::string message;
+    Catalog::snapshot(request.letter, games, message);
+    for (const Catalog::Game& g : games) {
+        if (g.file != request.file || !drivePresent(request.drive)) continue;
+        Session::reload();   // in case ia_session.json was just copied
+        if (g_queue.add(g, request.drive)) {
+            saveQueue();
+            Log::write("queue: added from the web page %s", g.file.c_str());
+            _snprintf(ui.toast, sizeof(ui.toast), tr(Msg::AddedToQueue), g.title.c_str());
+            ui.toast[sizeof(ui.toast) - 1] = 0;
+            ui.toastUntil = now + 3000;
+        }
+        break;
+    }
+    return WebServer::Redirect{request.back};
+}
+
+WebServer::Response webChange(Ui& ui, const WebRequest::ChangeEntry& request)
+{
+    // The page may be older than the entry's state: only what the console would offer now applies.
+    if (const DownloadQueue::Entry* entry = g_queue.find(request.id)) {
+        const DownloadQueue::Entry e = *entry;
+        const std::vector<DownloadQueue::Action> offered = DownloadQueue::actions(e.state);
+        if (std::find(offered.begin(), offered.end(), request.action) != offered.end())
+            applyQueueAction(ui, e, request.action);
+    }
+    return WebServer::Redirect{"/queue"};
+}
+
+WebServer::Response webQueue()
+{
+    const Installer::Progress p = Installer::progress();
+    WebPages::QueueView view;
+    for (const DownloadQueue::Entry& e : g_queue.entries()) {
+        char status[160];
+        unsigned long color;
+        entryStatus(e, p, status, sizeof(status), &color);
+        WebPages::QueueRow row{e.id, e.game.title, e.drive, status, e.state == DownloadQueue::State::Failed,
+                               std::nullopt, {}};
+        if (e.state == DownloadQueue::State::Active && p.total > 0) row.fraction = double(p.done) / double(p.total);
+        for (DownloadQueue::Action a : DownloadQueue::actions(e.state)) row.actions.push_back({a, actionName(e, a)});
+        view.rows.push_back(row);
+    }
+    if (p.phase == Installer::Phase::Downloading) {
+        if (p.detail[0]) view.details.push_back(p.detail);
+        char route[96];
+        _snprintf(route, sizeof(route), tr(Msg::RouteLine), p.route);
+        route[sizeof(route) - 1] = 0;
+        if (p.route[0]) view.details.push_back(route);
+    }
+    return webPage(WebPages::Section::Queue, WebPages::queue(view), 5);
+}
+
+WebServer::Response webInstalled()
+{
+    WebPages::InstalledView view;
+    view.scanning = !g_drivesReady;
+    view.drives = webDrives();
+    int count = 0;
+    const Drives::Game* games = g_drivesReady ? Drives::games(&count) : nullptr;
+    for (int i = 0; i < count; ++i)
+        view.games.push_back({games[i].drive, games[i].name, games[i].app, games[i].image});
+    return webPage(WebPages::Section::Installed, WebPages::installed(view), view.scanning ? std::optional<int>(3) : std::nullopt);
+}
+
+WebServer::Response webSettings(const Ui& ui)
+{
+    WebPages::SettingsView view;
+    if (Session::loggedIn()) view.user = std::string(Session::user());
+    view.acceptingLogin = acceptingLogin(ui);
+    const Session::Login login = Session::loginState();
+    if (login != Session::Login::Idle) view.loginMessage = Session::loginMessageText();
+    view.language = Lang::current();
+    view.format = Settings::installFormat();
+    view.proxyCount = Settings::proxyCount();
+    view.proxyOn = Settings::proxyOn();
+    return webPage(WebPages::Section::Settings, WebPages::settings(view),
+                   login == Session::Login::Working ? std::optional<int>(2) : std::nullopt);
+}
+
+WebServer::Response webChangeSettings(const WebRequest::ChangeSettings& request)
+{
+    if (request.language != Lang::current()) Settings::setLanguage(request.language);
+    if (request.format != Settings::installFormat()) Settings::setInstallFormat(request.format);
+    if (request.proxyOn && Settings::proxyCount() > 0 && *request.proxyOn != Settings::proxyOn())
+        Settings::setProxyOn(*request.proxyOn);
+    return WebServer::Redirect{"/settings"};
+}
+
+WebServer::Response answerWeb(Ui& ui, const WebRequest::Request& request)
+{
+    const DWORD now = GetTickCount();
+    if (const auto* r = std::get_if<WebRequest::ShowCatalog>(&request)) return webCatalog(*r);
+    if (std::holds_alternative<WebRequest::ShowQueue>(request)) return webQueue();
+    if (std::holds_alternative<WebRequest::ShowInstalled>(request)) return webInstalled();
+    if (std::holds_alternative<WebRequest::ShowSettings>(request)) return webSettings(ui);
+    if (const auto* r = std::get_if<WebRequest::AddToQueue>(&request)) return webAdd(ui, *r, now);
+    if (const auto* r = std::get_if<WebRequest::ChangeEntry>(&request)) return webChange(ui, *r);
+    if (const auto* r = std::get_if<WebRequest::ChangeSettings>(&request)) return webChangeSettings(*r);
+    return WebServer::Redirect{"/settings"};   // Login: the server thread handles it
+}
+
+} // namespace
+
 void __cdecl main()
 {
     Log::installCrashHandler();
@@ -1745,7 +1940,8 @@ void __cdecl main()
             if (g_queue.add(game, 'E')) saveQueue();   // an unfinished one continues from the saved queue
         }
 #endif
-        WebLogin::setAccepting(ui.view == View::Settings && ui.accountStep == 0);
+        WebServer::setAccepting(acceptingLogin(ui));
+        WebServer::serve([&ui](const WebRequest::Request& request) { return answerWeb(ui, request); });
         adoptArt(ui);
         animateBackground(ui, dt);
         draw(ui, now);

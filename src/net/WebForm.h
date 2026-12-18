@@ -5,7 +5,7 @@
 #include <optional>
 #include <string>
 
-// Parsing for the small HTTP server of the web login (net/WebLogin.h).
+// Parsing for the small HTTP server of the web page (net/WebServer.h).
 namespace WebForm
 {
 struct Head
@@ -32,4 +32,8 @@ bool isIndex(const std::string& path);
 // False when the request comes from a page of another site: an Origin header
 // that is not http://<Host>. Requests without Origin pass.
 bool sameOrigin(const Head& head);
+
+// True when Host is an IPv4 address, with or without a port. A site that points
+// its own name at the console (DNS rebinding) sends that name instead.
+bool addressedByIp(const Head& head);
 }

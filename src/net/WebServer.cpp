@@ -1,8 +1,10 @@
-#include "net/WebLogin.h"
+#include "net/WebServer.h"
 
 #include "XboxXtl.h"
 #include "net/WebForm.h"
 #include "store/Session.h"
+#include "store/WebPages.h"
+#include "system/Files.h"
 #include "system/Log.h"
 #include "ui/Lang.h"
 
@@ -19,11 +21,43 @@ const size_t kMaxBody = 4096;
 const DWORD kRequestDeadlineMs = 10000;
 const DWORD kReceiveTimeoutMs = 2000;
 const DWORD kSendTimeoutMs = 5000;
-// Longer than a login takes on a slow connection.
-const DWORD kLoginTimeoutMs = 60000;
+// The UI thread answers within a frame, unless it is busy exiting or launching a game.
+const DWORD kAnswerTimeoutMs = 5000;
 
 volatile LONG s_started = 0;
 volatile LONG s_accepting = 0;
+
+// One request at a time goes from the server thread to the UI thread.
+enum class Slot { Empty, Posted, Taken, Answered };
+Lock s_lock;
+HANDLE s_answered = NULL;
+Slot s_slot = Slot::Empty;
+const WebRequest::Request* s_request = nullptr;
+std::optional<WebServer::Response> s_response;
+
+std::optional<WebServer::Response> askUi(const WebRequest::Request& request)
+{
+    {
+        Guard guard(s_lock);
+        s_request = &request;
+        s_slot = Slot::Posted;
+        ResetEvent(s_answered);
+    }
+    if (WaitForSingleObject(s_answered, kAnswerTimeoutMs) != WAIT_OBJECT_0) {
+        Guard guard(s_lock);
+        if (s_slot == Slot::Posted) {
+            s_slot = Slot::Empty;
+            return std::nullopt;
+        }
+    }
+    // Taken: the UI thread is answering and `request` must outlive that.
+    WaitForSingleObject(s_answered, INFINITE);
+    Guard guard(s_lock);
+    std::optional<WebServer::Response> response = std::move(s_response);
+    s_response.reset();
+    s_slot = Slot::Empty;
+    return response;
+}
 
 void wipe(std::string& secret)
 {
@@ -82,84 +116,78 @@ void sendAll(SOCKET s, const std::string& data)
     }
 }
 
-void sendPage(SOCKET s, const char* status, const std::string& content)
+void sendHtml(SOCKET s, const char* status, const std::string& html)
 {
-    const std::string html =
-        "<!DOCTYPE html><html><head><meta charset=\"utf-8\">"
-        "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
-        "<title>Classic Xbox Store</title><style>"
-        "body{font-family:sans-serif;max-width:26em;margin:3em auto;padding:0 1em;background:#111;color:#eee}"
-        "input{display:block;width:100%;box-sizing:border-box;margin:.3em 0 1em;padding:.5em;font-size:1em}"
-        "button{padding:.6em 1.2em;font-size:1em}a{color:#7c7}"
-        "</style></head><body><h1>" + WebForm::htmlEscape(tr(Msg::AccountTitle)) + "</h1>" + content +
-        "</body></html>";
     sendAll(s, std::string("HTTP/1.0 ") + status +
                    "\r\nContent-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\n"
                    "Connection: close\r\nContent-Length: " + std::to_string(html.size()) + "\r\n\r\n" + html);
 }
 
-std::string paragraph(const char* text)
+// A page of its own, for what the UI thread does not answer.
+void sendPage(SOCKET s, const char* status, const std::string& content)
 {
-    return "<p>" + WebForm::htmlEscape(text) + "</p>";
+    sendHtml(s, status, WebPages::document({std::nullopt, std::string(), content, std::nullopt}));
 }
 
-std::string form(const char* notice)
+void sendResponse(SOCKET s, const WebServer::Response& response)
 {
-    return (notice ? paragraph(notice) : std::string()) +
-           "<form method=\"post\" action=\"/login\">"
-           "<label>" + WebForm::htmlEscape(tr(Msg::WebEmail)) +
-           "<input name=\"email\" type=\"email\" autocomplete=\"username\" required></label>"
-           "<label>" + WebForm::htmlEscape(tr(Msg::WebPassword)) +
-           "<input name=\"password\" type=\"password\" autocomplete=\"current-password\" required></label>"
-           "<button type=\"submit\">" + WebForm::htmlEscape(tr(Msg::WebSignIn)) + "</button></form>" +
-           paragraph(tr(Msg::WebPasswordNotStored));
+    if (const WebServer::Html* html = std::get_if<WebServer::Html>(&response)) {
+        sendHtml(s, "200 OK", html->document);
+    } else {
+        sendAll(s, "HTTP/1.0 303 See Other\r\nLocation: " + std::get<WebServer::Redirect>(response).location +
+                       "\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+    }
 }
 
 std::string closed()
 {
-    return paragraph(tr(Msg::WebOpenSettingsScreen));
+    return WebPages::paragraph(tr(Msg::WebOpenSettingsScreen));
 }
 
-std::string login(const std::string& body)
+// Starts the sign-in; the settings page shows how it ends. A page to show
+// instead when it cannot start.
+std::optional<std::string> login(const std::string& body)
 {
     std::optional<std::string> email = WebForm::field(body, "email");
     std::optional<std::string> password = WebForm::field(body, "password");
-    std::string result;
-    if (!email || !password || email->empty() || password->empty()) {
-        result = form(tr(Msg::WebEnterCredentials));
-    } else if (!Session::startLogin(email->c_str(), password->c_str())) {
-        result = form(tr(Msg::WebSignInBusy));
-    } else {
-        const DWORD start = GetTickCount();
-        while (Session::loginState() == Session::Login::Working && GetTickCount() - start < kLoginTimeoutMs)
-            Sleep(200);
-        const std::string message = Session::loginMessageText();
-        if (Session::loginState() == Session::Login::Ok)
-            result = paragraph(message.c_str()) + paragraph(tr(Msg::WebClosePage));
-        else
-            result = form(message.c_str());
-    }
+    std::optional<std::string> refused;
+    if (!email || !password || email->empty() || password->empty())
+        refused = WebPages::loginForm(std::string(tr(Msg::WebEnterCredentials)));
+    else if (!Session::startLogin(email->c_str(), password->c_str()))
+        refused = WebPages::loginForm(std::string(tr(Msg::WebSignInBusy)));
     if (email) wipe(*email);
     if (password) wipe(*password);
-    return result;
+    return refused;
 }
 
 void handle(SOCKET s)
 {
     std::string body;
     const std::optional<WebForm::Head> head = readRequest(s, body);
-    const bool accepting = s_accepting != 0;
     if (!head) {
-        sendPage(s, "400 Bad Request", paragraph(tr(Msg::WebInvalidRequest)));
-    } else if (WebForm::isIndex(head->path) && head->method == "GET") {
-        sendPage(s, "200 OK", accepting ? form(nullptr) : closed());
-    } else if (head->path == "/login" && head->method == "POST") {
-        if (!WebForm::sameOrigin(*head))
-            sendPage(s, "403 Forbidden", paragraph(tr(Msg::WebInvalidRequest)));
+        sendPage(s, "400 Bad Request", WebPages::paragraph(tr(Msg::WebInvalidRequest)));
+        return;
+    }
+    // A page of another site must not read or change the store through the browser.
+    if (!WebForm::addressedByIp(*head) || (head->method == "POST" && !WebForm::sameOrigin(*head))) {
+        sendPage(s, "403 Forbidden", WebPages::paragraph(tr(Msg::WebInvalidRequest)));
+        wipe(body);
+        return;
+    }
+    const std::variant<WebRequest::Request, WebRequest::Error> parsed = WebRequest::parse(head->method, head->path, body);
+    if (const WebRequest::Error* error = std::get_if<WebRequest::Error>(&parsed)) {
+        if (*error == WebRequest::Error::NotFound)
+            sendPage(s, "404 Not Found", WebPages::paragraph(tr(Msg::WebNotFound)) + "<p><a href=\"/\">/</a></p>");
         else
-            sendPage(s, "200 OK", accepting ? login(body) : closed());
+            sendPage(s, "400 Bad Request", WebPages::paragraph(tr(Msg::WebInvalidRequest)));
+    } else if (std::holds_alternative<WebRequest::Login>(std::get<WebRequest::Request>(parsed))) {
+        if (s_accepting == 0) sendPage(s, "200 OK", closed());
+        else if (const std::optional<std::string> refused = login(body)) sendPage(s, "200 OK", *refused);
+        else sendResponse(s, WebServer::Redirect{"/settings"});
+    } else if (const std::optional<WebServer::Response> response = askUi(std::get<WebRequest::Request>(parsed))) {
+        sendResponse(s, *response);
     } else {
-        sendPage(s, "404 Not Found", paragraph(tr(Msg::WebNotFound)) + "<p><a href=\"/\">/</a></p>");
+        sendPage(s, "503 Service Unavailable", WebPages::paragraph(tr(Msg::WebBusy)));
     }
     wipe(body);
 }
@@ -196,11 +224,17 @@ DWORD WINAPI serverThread(void*)
 }
 } // namespace
 
-namespace WebLogin
+namespace WebServer
 {
 void start()
 {
     if (InterlockedCompareExchange(&s_started, 1, 0) != 0) return;
+    if (!s_answered) s_answered = CreateEvent(NULL, TRUE, FALSE, NULL);
+    if (!s_answered) {
+        Log::write("web: cannot create the answer event");
+        InterlockedExchange(&s_started, 0);
+        return;
+    }
     HANDLE h = CreateThread(NULL, 64 * 1024, serverThread, NULL, 0, NULL);
     if (h) {
         CloseHandle(h);
@@ -214,4 +248,22 @@ void setAccepting(bool accepting)
 {
     InterlockedExchange(&s_accepting, accepting ? 1 : 0);
 }
-} // namespace WebLogin
+
+void serve(const std::function<Response(const WebRequest::Request&)>& answer)
+{
+    const WebRequest::Request* request;
+    {
+        Guard guard(s_lock);
+        if (s_slot != Slot::Posted) return;
+        s_slot = Slot::Taken;
+        request = s_request;
+    }
+    Response response = answer(*request);
+    {
+        Guard guard(s_lock);
+        s_response = std::move(response);
+        s_slot = Slot::Answered;
+    }
+    SetEvent(s_answered);
+}
+} // namespace WebServer

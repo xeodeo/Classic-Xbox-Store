@@ -43,9 +43,6 @@ const char* const kCollections[Catalog::kLetterCount][3] = {
     {"microsoft_xbox_y"},
     {"microsoft_xbox_z"},
 };
-const char* const kLabels[Catalog::kLetterCount] = {"#", "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M",
-                                                    "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z"};
-
 struct Letter
 {
     Catalog::State state = Catalog::State::Empty;
@@ -253,11 +250,6 @@ DWORD WINAPI worker(void*)
 
 namespace Catalog
 {
-const char* letterLabel(int index)
-{
-    return index >= 0 && index < kLetterCount ? kLabels[index] : "?";
-}
-
 void request(int letter)
 {
     if (letter < 0 || letter >= kLetterCount) return;

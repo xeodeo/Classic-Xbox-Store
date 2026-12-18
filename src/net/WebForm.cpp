@@ -2,6 +2,7 @@
 
 #include <ctype.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 
 namespace
@@ -116,6 +117,31 @@ std::optional<std::string> field(const std::string& body, const char* name)
 bool sameOrigin(const Head& head)
 {
     return !head.origin || (head.host && *head.origin == "http://" + *head.host);
+}
+
+bool addressedByIp(const Head& head)
+{
+    if (!head.host) return false;
+    const std::string& host = *head.host;
+    const size_t colon = host.find(':');
+    const std::string address = host.substr(0, colon);
+    if (colon != std::string::npos) {
+        const std::string port = host.substr(colon + 1);
+        if (port.empty() || port.size() > 5 || port.find_first_not_of("0123456789") != std::string::npos) return false;
+    }
+    int parts = 0;
+    size_t start = 0;
+    for (;;) {
+        const size_t dot = address.find('.', start);
+        const std::string part = address.substr(start, dot == std::string::npos ? std::string::npos : dot - start);
+        if (part.empty() || part.size() > 3 || part.find_first_not_of("0123456789") != std::string::npos ||
+            atoi(part.c_str()) > 255)
+            return false;
+        ++parts;
+        if (dot == std::string::npos) break;
+        start = dot + 1;
+    }
+    return parts == 4;
 }
 
 bool isIndex(const std::string& path)
