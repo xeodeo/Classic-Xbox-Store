@@ -17,6 +17,7 @@
 #include "net/WebLogin.h"
 #include "store/Art.h"
 #include "store/Catalog.h"
+#include "store/Eta.h"
 #include "store/Installer.h"
 #include "store/Route.h"
 #include "store/Settings.h"
@@ -369,10 +370,11 @@ void startTest()
 
 enum class View { Store, Installed, Queue, Network, Settings };
 
-const float kRuleTop = 50;
-const float kLettersY = 56;
-const float kListTopStore = 84;
-const float kListTopInstalled = 58;
+const float kStatusY = 36;   // second header row: the queue status
+const float kRuleTop = 60;
+const float kLettersY = 66;
+const float kListTopStore = 94;
+const float kListTopInstalled = 68;
 const float kRowHeight = 22;
 const float kRuleBottom = 404;
 const float kCoverW = 150, kCoverH = 210;
@@ -660,18 +662,64 @@ bool shortProgress(const Installer::Progress& p, char* out, int size)
     return true;
 }
 
+// "Downloading 45%  -  3 in the queue  -  2.4 MB/s  -  12:30 left  -  all within 1:05:00".
+// Empty while nothing is queued.
+std::string queueStatus()
+{
+    // The copy step reports no speed: the waiting downloads are estimated at the last one.
+    static float s_downloadSpeed;
+    const Installer::Progress p = Installer::progress();
+    if (p.phase == Installer::Phase::Downloading && p.speed > 0) s_downloadSpeed = p.speed;
+    const DownloadQueue::Pending pending = g_queue.pending();
+    char part[96];
+    std::string line;
+    const auto add = [&line](const char* text) {
+        if (!line.empty()) line += "  -  ";
+        line += text;
+    };
+    if (shortProgress(p, part, sizeof(part))) {
+        add(part);
+    } else if (pending.games > 0 && !Session::loggedIn()) {
+        add(tr(Msg::QueueWaitsForSignIn));
+    }
+    if (pending.games > 0) {
+        _snprintf(part, sizeof(part), tr(Msg::QueueCount), pending.games);
+        add(part);
+    }
+    const bool downloading = p.phase == Installer::Phase::Downloading;
+    if (downloading && p.speed > 0) {
+        _snprintf(part, sizeof(part), "%.1f MB/s", p.speed / (1024 * 1024));
+        add(part);
+    }
+    // ZIP bytes left of the current game; none while the download's total is unknown.
+    std::optional<long long> left;
+    if (downloading && p.total >= 0) left = p.total > p.done ? p.total - p.done : 0;
+    else if (!downloading) left = 0;   // copying: no download left
+    if (const auto game = downloading && left ? Eta::remaining(*left, p.speed) : std::nullopt) {
+        _snprintf(part, sizeof(part), tr(Msg::HeaderEtaGame), Eta::clock(*game).c_str());
+        add(part);
+    }
+    if (pending.waitingZipBytes > 0 && left) {
+        if (const auto all = Eta::remaining(*left + pending.waitingZipBytes, s_downloadSpeed)) {
+            _snprintf(part, sizeof(part), tr(Msg::HeaderEtaAll), Eta::clock(*all).c_str());
+            add(part);
+        }
+    }
+    return line;
+}
+
 void drawHeader(const Ui& ui)
 {
-    const float w = Gfx::text(Gfx::kTitle, "Classic Xbox Store", kMargin, 14, kText);
+    const float w = Gfx::text(Gfx::kTitle, "Classic Xbox Store", kMargin, 8, kText);
     const char* section = ui.view == View::Store       ? tr(Msg::SectionStore)
                           : ui.view == View::Installed ? tr(Msg::SectionInstalled)
                           : ui.view == View::Queue     ? tr(Msg::SectionQueue)
                           : ui.view == View::Settings   ? tr(Msg::SectionSettings)
                                                        : tr(Msg::SectionNetwork);
-    const float sw = Gfx::text(Gfx::kBody, section, kMargin + w + 14, 22, kGreen);
-    char status[64];
-    if (ui.view != View::Queue && shortProgress(Installer::progress(), status, sizeof(status)))
-        Gfx::text(Gfx::kSmall, status, kMargin + w + 14 + sw + 12, 24, kTextDim);
+    Gfx::text(Gfx::kBody, section, kMargin + w + 14, 16, kGreen);
+    char status[200];
+    fit(Gfx::kSmall, queueStatus().c_str(), Gfx::kWidth - kMargin * 2, status, sizeof(status));
+    Gfx::text(Gfx::kSmall, status, kMargin, kStatusY, kTextDim);
 
     // Network and archive.org on the right, like the temperature in PKGi.
     char line[160];
@@ -689,7 +737,7 @@ void drawHeader(const Ui& ui)
     }
     char fitted[160];
     fit(Gfx::kSmall, line, 250, fitted, sizeof(fitted));
-    Gfx::textRight(Gfx::kSmall, fitted, Gfx::kWidth - kMargin, 22, color);
+    Gfx::textRight(Gfx::kSmall, fitted, Gfx::kWidth - kMargin, 16, color);
     rule(kRuleTop);
 }
 
@@ -1155,7 +1203,7 @@ void drawConfirm(const Ui& ui)
 }
 
 const int kQueueRows = 7;
-const float kQueueRowHeight = 44;
+const float kQueueRowHeight = 42;
 
 // Second line of a queue row.
 void entryStatus(const DownloadQueue::Entry& e, const Installer::Progress& p, char* out, int size,
@@ -1220,7 +1268,7 @@ void drawQueue(Ui& ui, const Installer::Progress& p, DWORD now)
         unsigned long color;
         entryStatus(e, p, line, sizeof(line), &color);
         fit(Gfx::kSmall, line, kListRight - kMargin - 16, fitted, sizeof(fitted));
-        Gfx::text(Gfx::kSmall, fitted, kMargin + 8, y + 24, color);
+        Gfx::text(Gfx::kSmall, fitted, kMargin + 8, y + 22, color);
         if (e.state == DownloadQueue::State::Active && p.total > 0) {
             const float barX = kMargin + 8, barW = kListRight - kMargin - 16, barY = y + kQueueRowHeight - 6;
             const float fraction = float(double(p.done) / double(p.total));

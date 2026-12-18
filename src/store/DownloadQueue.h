@@ -43,6 +43,13 @@ enum class Outcome { Done, Cancelled, Paused };
 
 struct Parsed;
 
+// Work left: the running entry and those waiting, which run one after another.
+struct Pending
+{
+    int games;
+    long long waitingZipBytes;   // the waiting entries' whole ZIPs
+};
+
 class Queue
 {
 public:
@@ -62,6 +69,7 @@ public:
 
     const std::vector<Entry>& entries() const { return m_entries; }
     const Entry* find(EntryId id) const;
+    Pending pending() const;
 
     // The running entry is saved first, as waiting (paused if pausing): it continues
     // first after a restart.

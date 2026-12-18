@@ -88,6 +88,16 @@ Entry* Queue::lookup(EntryId id)
     return it == m_entries.end() ? nullptr : &*it;
 }
 
+Pending Queue::pending() const
+{
+    Pending p{0, 0};
+    for (const Entry& e : m_entries) {
+        if (e.state == State::Active || e.state == State::Waiting) ++p.games;
+        if (e.state == State::Waiting) p.waitingZipBytes += e.game.size;
+    }
+    return p;
+}
+
 const Entry* Queue::find(EntryId id) const
 {
     return const_cast<Queue*>(this)->lookup(id);

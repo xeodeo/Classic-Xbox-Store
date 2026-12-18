@@ -326,9 +326,26 @@ static void rejects_an_unknown_format()
     CHECK(!Queue::parse(""));
 }
 
+static void counts_the_work_left()
+{
+    Queue q;
+    CHECK(q.pending().games == 0 && q.pending().waitingZipBytes == 0);
+    const EntryId a = added(q, "A");
+    added(q, "B");
+    const EntryId c = added(q, "C");
+    q.startNext();
+    q.pause(c);
+    // The running entry and B count as games; only B's ZIP is still waiting.
+    CHECK(q.pending().games == 2);
+    CHECK(q.pending().waitingZipBytes == 6000000000LL);
+    q.finish(a, Outcome::Done);
+    CHECK(q.pending().games == 1);
+}
+
 int main()
 {
     adds_entries_in_order_and_rejects_duplicates();
+    counts_the_work_left();
     starts_the_first_waiting_entry_one_at_a_time();
     finished_entries_leave_the_queue();
     failure_keeps_the_entry_with_its_reason();
