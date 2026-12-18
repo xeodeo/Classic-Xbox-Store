@@ -78,7 +78,7 @@ void load()
             }
             if (key == "proxy_activo") s_proxyOn = value == "1";
             if (key == "idioma") Lang::set(Lang::fromCode(value.c_str()));
-            if (key == "proxy_buscado") s_lastSearch = _strtoui64(value.c_str(), nullptr, 10);
+            if (key == "proxy_buscado") s_lastSearch = strtoull(value.c_str(), nullptr, 10);
         }
         at = end + 1;
     }

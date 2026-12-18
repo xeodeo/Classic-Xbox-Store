@@ -64,7 +64,7 @@ void url(const char* folder, const char* path, char* out, int size)
 {
     out[0] = 0;
     if (!path || !path[0]) return;
-    _snprintf(out, size, "https://raw.githubusercontent.com/MobCat/MobCats-original-xbox-game-list/main/%s/%s",
+    snprintf(out, size, "https://raw.githubusercontent.com/MobCat/MobCats-original-xbox-game-list/main/%s/%s",
               folder, path);
     out[size - 1] = 0;
 }

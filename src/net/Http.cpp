@@ -607,7 +607,7 @@ bool request(const char* method, const char* url, const char* extraHeaders, cons
         }
 
         header(head, "Content-Length", value, sizeof(value));
-        response->contentLength = value[0] ? _atoi64(value) : -1;
+        response->contentLength = value[0] ? strtoll(value, NULL, 10) : -1;
         header(head, "Transfer-Encoding", value, sizeof(value));
         const bool chunked = _stricmp(value, "chunked") == 0;
 
@@ -750,7 +750,7 @@ bool RangeClient::fetch(const char* url, const char* extraHeaders, long long sta
     sscanf(head.data(), "HTTP/%*d.%*d %d", &status);
     char value[64];
     header(head.data(), "Content-Length", value, sizeof(value));
-    const long long contentLength = value[0] ? _atoi64(value) : -1;
+    const long long contentLength = value[0] ? strtoll(value, NULL, 10) : -1;
     header(head.data(), "Connection", value, sizeof(value));
     const bool closeAfter = _stricmp(value, "close") == 0;
     if (status != 206 || contentLength != length)

@@ -160,7 +160,7 @@ void parseFiles(const std::vector<unsigned char>& json, const char* collection, 
             g.file = name;
             g.collection = collection;
             field(open, close, "size", size);
-            g.size = _atoi64(size.c_str());
+            g.size = strtoll(size.c_str(), NULL, 10);
             const std::string base = name.substr(0, name.size() - 4);
             splitName(base, g.title, g.region);
             g.art = ArtIndex::find(base.c_str());
