@@ -100,7 +100,7 @@ The XDK compiler is Visual C++ 7.1 (2003), which doesn't understand C++17. So tw
 | `assets/certs/roots.pem` | Root certificates (Let's Encrypt/ISRG, GoDaddy, DigiCert, USERTrust, GlobalSign) | from `certifi` |
 | `assets/data/artindex.tsv` | Cover index (redump name → XMID, Title ID and available art) | `python scripts/make_art_index.py` |
 | `assets/icon/` | Dashboard icon, save icon and `default.tbn` | `python scripts/make_icon.py` |
-| `src/ui/LangTable.inc` | English and Portuguese translations of the UI strings (written in Spanish in the code) | `python scripts/make_lang.py` (from `scripts/translations.py`) |
+| `lang/*.txt` | UI texts in English, Spanish and Portuguese | generated into the build by `scripts/make_lang.py` |
 
 ## Using it on the console
 

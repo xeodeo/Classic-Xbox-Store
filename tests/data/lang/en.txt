@@ -1,0 +1,5 @@
+# Reference catalog.
+LanguageName = "English"
+Saved = "Saved %d MB in %s"
+Path = "Log (E:\\cxs_log.txt): \"x\""
+Progress = "%I64d of %lu  %.2f MB/s  %d%%  0x%04x  %c:  %u"

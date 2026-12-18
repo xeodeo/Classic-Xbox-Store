@@ -78,7 +78,7 @@ bool tlsInit(char* error, int errorSize)
         {
             char text[96];
             mbedtls_strerror(ret, text, sizeof(text));
-            _snprintf(error, errorSize, tr("No arranca el cifrado: %s"), text);
+            _snprintf(error, errorSize, tr(Msg::TlsStartFailed), text);
         }
     }
     const bool ready = s_tlsReady;
@@ -272,7 +272,7 @@ bool open(Connection& c, const Url& url, char* error, int errorSize, const char*
     unsigned long address = 0;
     if (!Network::resolveIPv4(url.host, &address))
     {
-        _snprintf(error, errorSize, tr("No se encuentra %s (DNS)"), url.host);
+        _snprintf(error, errorSize, tr(Msg::DnsLookupFailed), url.host);
         return false;
     }
     char ip[24];
@@ -280,7 +280,7 @@ bool open(Connection& c, const Url& url, char* error, int errorSize, const char*
     c.socket = Network::tcpConnect(address, url.port, 10000);
     if (c.socket == Network::kInvalidSocket)
     {
-        _snprintf(error, errorSize, tr("%s no responde (error %d)"), url.host, Network::lastError());
+        _snprintf(error, errorSize, tr(Msg::HostNotResponding), url.host, Network::lastError());
         Log::write("http: %s (%s) no conecta: %d", url.host, ip, Network::lastError());
         return false;
     }
@@ -310,9 +310,9 @@ connected:
         mbedtls_strerror(ret, text, sizeof(text));
         const uint32_t flags = mbedtls_ssl_get_verify_result(&c.ssl);
         if (ret == MBEDTLS_ERR_X509_CERT_VERIFY_FAILED && flags)
-            _snprintf(error, errorSize, tr("Certificado de %s no valido (0x%x)"), url.host, flags);
+            _snprintf(error, errorSize, tr(Msg::CertificateInvalid), url.host, flags);
         else
-            _snprintf(error, errorSize, tr("Cifrado con %s: %s (-0x%04x)"), url.host, text, -ret);
+            _snprintf(error, errorSize, tr(Msg::TlsFailed), url.host, text, -ret);
         Log::write("http: %s", error);
         return false;
     }
@@ -407,7 +407,7 @@ bool readChunked(BodyReader& body, Http::Sink sink, void* user, char* error, int
         const long size = strtol(line, nullptr, 16);
         if (n == 0 || size < 0)
         {
-            _snprintf(error, errorSize, tr("Respuesta por trozos rota"));
+            _snprintf(error, errorSize, tr(Msg::ChunkedBroken));
             break;
         }
         if (size == 0)
@@ -423,7 +423,7 @@ bool readChunked(BodyReader& body, Http::Sink sink, void* user, char* error, int
                 break;
             if (!sink(buffer, got, user))
             {
-                _snprintf(error, errorSize, tr("Descarga cancelada"));
+                _snprintf(error, errorSize, tr(Msg::DownloadCancelled));
                 free(buffer);
                 return false;
             }
@@ -431,7 +431,7 @@ bool readChunked(BodyReader& body, Http::Sink sink, void* user, char* error, int
         }
         if (left > 0)
         {
-            _snprintf(error, errorSize, tr("Se corto la conexion"));
+            _snprintf(error, errorSize, tr(Msg::ConnectionDropped));
             break;
         }
         unsigned char crlf[2];
@@ -460,14 +460,14 @@ bool readPlain(BodyReader& body, long long contentLength, Http::Sink sink, void*
             break;   // sin tamaño: el final es el cierre
         if (got <= 0)
         {
-            _snprintf(error, errorSize, tr("Se corto la conexion"));
+            _snprintf(error, errorSize, tr(Msg::ConnectionDropped));
             ok = false;
             break;
         }
         received += got;
         if (!sink(buffer, got, user))
         {
-            _snprintf(error, errorSize, tr("Descarga cancelada"));
+            _snprintf(error, errorSize, tr(Msg::DownloadCancelled));
             ok = false;
             break;
         }
@@ -541,7 +541,7 @@ bool request(const char* method, const char* url, const char* extraHeaders, cons
         Url target;
         if (!parseUrl(response->finalUrl, &target))
         {
-            _snprintf(error, errorSize, tr("Direccion no valida"));
+            _snprintf(error, errorSize, tr(Msg::InvalidAddress));
             return false;
         }
         Connection c;
@@ -560,7 +560,7 @@ bool request(const char* method, const char* url, const char* extraHeaders, cons
         if (body) request.append(static_cast<const char*>(body), bodyLength);
         if (!c.writeAll(request.c_str(), static_cast<int>(request.size())))
         {
-            _snprintf(error, errorSize, tr("No se pudo enviar la peticion a %s"), target.host);
+            _snprintf(error, errorSize, tr(Msg::RequestSendFailed), target.host);
             return false;
         }
 
@@ -572,7 +572,7 @@ bool request(const char* method, const char* url, const char* extraHeaders, cons
         {
             Log::write("http: %s no mando cabeceras (%d bytes recibidos)", target.host, filled);
             free(head);
-            _snprintf(error, errorSize, tr("%s no contesto bien"), target.host);
+            _snprintf(error, errorSize, tr(Msg::BadAnswer), target.host);
             return false;
         }
         head[bodyStart - 2] = 0;   // corta tras la ultima cabecera
@@ -593,7 +593,7 @@ bool request(const char* method, const char* url, const char* extraHeaders, cons
             free(head);
             if (!value[0])
             {
-                _snprintf(error, errorSize, tr("Redireccion sin destino"));
+                _snprintf(error, errorSize, tr(Msg::RedirectNoTarget));
                 return false;
             }
             if (value[0] == '/')
@@ -619,7 +619,7 @@ bool request(const char* method, const char* url, const char* extraHeaders, cons
         bool ok;
         if (status < 200 || status >= 300)
         {
-            _snprintf(error, errorSize, tr("%s respondio %d"), target.host, status);
+            _snprintf(error, errorSize, tr(Msg::HttpStatus), target.host, status);
             ok = false;
         }
         else if (chunked)
@@ -633,7 +633,7 @@ bool request(const char* method, const char* url, const char* extraHeaders, cons
         free(head);
         return ok;
     }
-    _snprintf(error, errorSize, tr("Demasiadas redirecciones"));
+    _snprintf(error, errorSize, tr(Msg::TooManyRedirects));
     return false;
 }
 
@@ -648,7 +648,7 @@ bool getToMemory(const char* url, const char* extraHeaders, int maxBytes, unsign
         *data = nullptr;
         *length = 0;
         if (m.length + 1 > maxBytes && !error[0])
-            _snprintf(error, errorSize, tr("Respuesta demasiado grande"));
+            _snprintf(error, errorSize, tr(Msg::ResponseTooLarge));
         return false;
     }
     *data = m.data;
@@ -706,7 +706,7 @@ bool RangeClient::fetch(const char* url, const char* extraHeaders, long long sta
     Url target;
     if (!parseUrl(url, &target))
     {
-        _snprintf(error, errorSize, tr("Direccion no valida"));
+        _snprintf(error, errorSize, tr(Msg::InvalidAddress));
         return false;
     }
     if (m_connection && (strcmp(m_host, target.host) != 0 || m_port != target.port || m_secure != target.secure))
@@ -735,7 +735,7 @@ bool RangeClient::fetch(const char* url, const char* extraHeaders, long long sta
     request += "\r\n";
     if (!c.writeAll(request.c_str(), static_cast<int>(request.size())))
     {
-        _snprintf(error, errorSize, tr("No se pudo enviar la peticion a %s"), target.host);
+        _snprintf(error, errorSize, tr(Msg::RequestSendFailed), target.host);
         close();
         return false;
     }
@@ -745,7 +745,7 @@ bool RangeClient::fetch(const char* url, const char* extraHeaders, long long sta
     int filled = 0, bodyStart = 0;
     if (!readHead(c, head.data(), kHead, &filled, &bodyStart))
     {
-        _snprintf(error, errorSize, tr("%s no contesto"), target.host);
+        _snprintf(error, errorSize, tr(Msg::NoAnswer), target.host);
         close();
         return false;
     }
@@ -759,7 +759,7 @@ bool RangeClient::fetch(const char* url, const char* extraHeaders, long long sta
     const bool closeAfter = _stricmp(value, "close") == 0;
     if (status != 206 || contentLength != length)
     {
-        _snprintf(error, errorSize, tr("%s respondio %d (%I64d bytes en vez de %d)"), target.host, status, contentLength,
+        _snprintf(error, errorSize, tr(Msg::HttpLengthMismatch), target.host, status, contentLength,
                   length);
         close();
         return false;
@@ -773,7 +773,7 @@ bool RangeClient::fetch(const char* url, const char* extraHeaders, long long sta
         const int n = c.read(out + got, length - got);
         if (n <= 0)
         {
-            _snprintf(error, errorSize, tr("Se corto la conexion con %s"), target.host);
+            _snprintf(error, errorSize, tr(Msg::ConnectionToHostDropped), target.host);
             close();
             return false;
         }

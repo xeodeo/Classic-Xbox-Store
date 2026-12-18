@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ui/Lang.h"
+
 // Ajustes que se guardan en T:\cxs_config.txt (lineas "clave=valor").
 namespace Settings
 {
@@ -20,5 +22,5 @@ bool proxySearchDue();
 void markProxySearched();
 
 // Idioma de la interfaz (ingles hasta que se cambie; luego se queda).
-void setLanguage(int language);
+void setLanguage(Lang::Language language);
 }

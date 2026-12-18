@@ -100,7 +100,7 @@ El compilador del XDK es Visual C++ 7.1 (2003), que no entiende C++17. Así que 
 | `assets/certs/roots.pem` | Certificados raíz (Let's Encrypt/ISRG, GoDaddy, DigiCert, USERTrust, GlobalSign) | de `certifi` |
 | `assets/data/artindex.tsv` | Índice de portadas (nombre redump → XMID, Title ID y arte disponible) | `python scripts/make_art_index.py` |
 | `assets/icon/` | Icono del panel, de las partidas guardadas y `default.tbn` | `python scripts/make_icon.py` |
-| `src/ui/LangTable.inc` | Traducciones (inglés y portugués) de los textos, que en el código están en español | `python scripts/make_lang.py` (desde `scripts/translations.py`) |
+| `lang/*.txt` | Textos de la interfaz en inglés, español y portugués | los convierte `scripts/make_lang.py` al compilar |
 
 ## Usar en la consola
 

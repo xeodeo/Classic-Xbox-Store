@@ -72,6 +72,19 @@ add_custom_command(
     VERBATIM
 )
 
+# UI texts from lang/*.txt; the generator also checks every id is used in src/.
+set(LANG_GEN_DIR "${CMAKE_BINARY_DIR}/gen")
+file(GLOB LANG_CATALOGS CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/lang/*.txt")
+file(GLOB_RECURSE STORE_HEADERS CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/src/*.h")
+add_custom_command(
+    OUTPUT "${LANG_GEN_DIR}/LangMessages.h" "${LANG_GEN_DIR}/LangTable.inc"
+    COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_SOURCE_DIR}/scripts/make_lang.py"
+            "${CMAKE_SOURCE_DIR}/lang" "${CMAKE_SOURCE_DIR}/src" "${LANG_GEN_DIR}"
+    DEPENDS "${CMAKE_SOURCE_DIR}/scripts/make_lang.py" ${LANG_CATALOGS} ${STORE_SOURCES} ${STORE_HEADERS}
+    COMMENT "Generating the UI message table"
+    VERBATIM
+)
+
 # mbedTLS (Apache 2.0) para HTTPS, con nuestra configuracion minima.
 file(GLOB MBEDTLS_SOURCES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/external/mbedtls/library/*.c")
 
@@ -83,7 +96,7 @@ set(ZLIB_SOURCES
 configure_file("${ZLIB_DIR}/zconf.h.cmakein" "${CMAKE_BINARY_DIR}/zlib/zconf.h" @ONLY)
 
 add_executable(ClassicXboxStore ${STORE_SOURCES} ${RUNTIME_SOURCES} "${EMBEDDED_CPP}" ${MBEDTLS_SOURCES}
-               ${ZLIB_SOURCES})
+               ${ZLIB_SOURCES} "${LANG_GEN_DIR}/LangMessages.h" "${LANG_GEN_DIR}/LangTable.inc")
 set_target_properties(ClassicXboxStore PROPERTIES
     SUFFIX ".exe"
     CXX_STANDARD 17
@@ -118,6 +131,7 @@ target_compile_definitions(ClassicXboxStore PRIVATE
 )
 target_include_directories(ClassicXboxStore PRIVATE
     "${CMAKE_SOURCE_DIR}/src"
+    "${LANG_GEN_DIR}"
     "${CMAKE_SOURCE_DIR}/external"
     "${CMAKE_SOURCE_DIR}/external/mbedtls/include"
     "${CMAKE_BINARY_DIR}/zlib"

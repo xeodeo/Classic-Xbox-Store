@@ -19,6 +19,8 @@ python3 -I "$ROOT/scripts/embed_files.py" "$GEN/EmbeddedFiles.cpp" \
     "kRootCerts=$ROOT/assets/certs/roots.pem" \
     "kArtIndex=$ROOT/assets/data/artindex.tsv"
 
+python3 -I "$ROOT/scripts/make_lang.py" "$ROOT/lang" "$ROOT/src" "$GEN"
+
 # Neither Z_PREFIX nor Z_HAVE_UNISTD_H applies, as in the CMake build.
 # RXDK leaves _WIN32 defined for C, which makes zlib include MSVC's <io.h>.
 sed -e 's|^#cmakedefine \(.*\)$|/* #undef \1 */|' \
@@ -54,7 +56,7 @@ manifest = {
         # libcompat: MSVC 64-bit math helpers (__alldiv) that libxnet calls.
         "libkernel", "libc", "libcpp", "libcompat")],
     "includePaths": [os.path.relpath(p, out) for p in (
-        f"{root}/src", f"{root}/external", f"{root}/external/mbedtls/include",
+        f"{root}/src", f"{out}/gen", f"{root}/external", f"{root}/external/mbedtls/include",
         f"{out}/gen/zlib", f"{root}/external/zlib")],
     "defines": ["XBOX_RXDK", "XBOX_PLATFORM", "NOMINMAX", "_CRT_SECURE_NO_WARNINGS",
                 'MBEDTLS_CONFIG_FILE="net/mbedtls_config.h"', "STORE_AUTOTEST=0"]

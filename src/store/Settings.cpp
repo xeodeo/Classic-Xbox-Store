@@ -77,7 +77,10 @@ void load()
                 }
             }
             if (key == "proxy_activo") s_proxyOn = value == "1";
-            if (key == "idioma") Lang::set(Lang::fromCode(value.c_str()));
+            if (key == "idioma") {
+                // An unknown code keeps the default, English.
+                if (const auto language = Lang::fromCode(value.c_str())) Lang::set(*language);
+            }
             if (key == "proxy_buscado") s_lastSearch = strtoull(value.c_str(), nullptr, 10);
         }
         at = end + 1;
@@ -114,9 +117,9 @@ void setProxyOn(bool on)
     save();
 }
 
-void setLanguage(int language)
+void setLanguage(Lang::Language language)
 {
-    Lang::set(static_cast<Lang::Language>(language));
+    Lang::set(language);
     save();
 }
 

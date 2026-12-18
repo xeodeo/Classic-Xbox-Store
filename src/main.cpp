@@ -128,13 +128,13 @@ volatile LONG g_probeCount;
 const char* errorName(int error)
 {
     switch (error) {
-    case WSAETIMEDOUT: return tr("nadie contesta (tiempo agotado)");
-    case WSAECONNREFUSED: return tr("rechazada");
-    case WSAEHOSTUNREACH: return tr("sin ruta al servidor");
-    case WSAENETUNREACH: return tr("red inalcanzable");
-    case WSAECONNRESET: return tr("cortada por el otro lado");
-    case WSAEWOULDBLOCK: return tr("sigue esperando");
-    default: return tr("error");
+    case WSAETIMEDOUT: return tr(Msg::SocketTimedOut);
+    case WSAECONNREFUSED: return tr(Msg::SocketRefused);
+    case WSAEHOSTUNREACH: return tr(Msg::SocketNoRoute);
+    case WSAENETUNREACH: return tr(Msg::SocketNetworkUnreachable);
+    case WSAECONNRESET: return tr(Msg::SocketReset);
+    case WSAEWOULDBLOCK: return tr(Msg::SocketStillWaiting);
+    default: return tr(Msg::SocketError);
     }
 }
 
@@ -169,7 +169,7 @@ void probeTcp(const char* label, unsigned long address, int port, bool blocking)
         p.state = ProbeState::Failed;
     } else {
         Network::tcpClose(s);
-        _snprintf(p.result, sizeof(p.result), tr("conecta  (%lu ms)"), ms);
+        _snprintf(p.result, sizeof(p.result), tr(Msg::ProbeConnects), ms);
         p.state = ProbeState::Ok;
     }
     p.result[sizeof(p.result) - 1] = 0;
@@ -190,7 +190,7 @@ void probeHttps(const char* label, const char* url)
         return;
     }
     const DWORD ms = GetTickCount() - start;
-    _snprintf(p.result, sizeof(p.result), tr("%d  ·  %d KB en %lu ms"), response.status, length / 1024, ms);
+    _snprintf(p.result, sizeof(p.result), tr(Msg::ProbeHttpResult), response.status, length / 1024, ms);
     p.result[sizeof(p.result) - 1] = 0;
     p.state = ProbeState::Ok;
     free(data);
@@ -201,10 +201,10 @@ void runProbes(unsigned long archive)
     g_probeCount = 0;
     const unsigned long flags = Network::addressFlags();
     char line[80];
-    _snprintf(line, sizeof(line), tr("%s  ·  %s  ·  puerta de enlace %s  ·  DNS %s"), g_ip,
-              (flags & XNET_GET_XNADDR_DHCP) ? "DHCP" : (flags & XNET_GET_XNADDR_STATIC) ? tr("IP fija") : "?",
-              (flags & XNET_GET_XNADDR_GATEWAY) ? tr("sí") : tr("no"), (flags & XNET_GET_XNADDR_DNS) ? tr("sí") : tr("no"));
-    info(tr("Consola"), line);
+    _snprintf(line, sizeof(line), tr(Msg::ConsoleAddressLine), g_ip,
+              (flags & XNET_GET_XNADDR_DHCP) ? "DHCP" : (flags & XNET_GET_XNADDR_STATIC) ? tr(Msg::StaticIp) : "?",
+              (flags & XNET_GET_XNADDR_GATEWAY) ? tr(Msg::Yes) : tr(Msg::No), (flags & XNET_GET_XNADDR_DNS) ? tr(Msg::Yes) : tr(Msg::No));
+    info(tr(Msg::Console), line);
     const unsigned long cloudflare = inet_addr("1.1.1.1");
     unsigned long router = 0;
     if (g_ip[0]) {
@@ -213,7 +213,7 @@ void runProbes(unsigned long archive)
     }
     if (archive) {
         probeTcp("archive.org : 443", archive, 443, false);
-        probeTcp(tr("archive.org : 443 con bloqueo"), archive, 443, true);
+        probeTcp(tr(Msg::ProbeArchiveBlocking), archive, 443, true);
         probeTcp("archive.org : 80", archive, 80, false);
     }
     probeTcp("1.1.1.1 : 443", cloudflare, 443, false);
@@ -240,7 +240,7 @@ DWORD WINAPI testThread(void*)
 
     g_archive = ArchiveState::Waiting;
     if (!Network::initialize()) {
-        _snprintf(g_archiveText, sizeof(g_archiveText), tr("La red no arranca (XNetStartup)"));
+        _snprintf(g_archiveText, sizeof(g_archiveText), tr(Msg::NetworkStartFailed));
         g_net = NetState::Offline;
         g_archive = ArchiveState::Failed;
         InterlockedExchange(&g_testRunning, 0);
@@ -250,7 +250,7 @@ DWORD WINAPI testThread(void*)
     const bool cable = Network::cableConnected();
     g_net = cable && g_ip[0] ? NetState::Online : NetState::Offline;
     if (!cable) {
-        _snprintf(g_archiveText, sizeof(g_archiveText), tr("Sin cable de red"));
+        _snprintf(g_archiveText, sizeof(g_archiveText), tr(Msg::NoNetworkCable));
         g_archive = ArchiveState::Failed;
         InterlockedExchange(&g_testRunning, 0);
         return 0;
@@ -261,8 +261,8 @@ DWORD WINAPI testThread(void*)
     unsigned long address = 0;
     const char* via = "";
     if (!Network::resolveIPv4("archive.org", &address, &via)) {
-        _snprintf(g_archiveText, sizeof(g_archiveText), tr("Sin DNS  ·  puerta de enlace %s  ·  DNS en el panel %s"),
-                  Network::hasGateway() ? tr("sí") : tr("no"), Network::hasDnsServer() ? tr("sí") : tr("no"));
+        _snprintf(g_archiveText, sizeof(g_archiveText), tr(Msg::NoDns),
+                  Network::hasGateway() ? tr(Msg::Yes) : tr(Msg::No), Network::hasDnsServer() ? tr(Msg::Yes) : tr(Msg::No));
         g_archive = ArchiveState::Failed;
         runProbes(0);
         InterlockedExchange(&g_testRunning, 0);
@@ -275,7 +275,7 @@ DWORD WINAPI testThread(void*)
     const DWORD ms = GetTickCount() - start;
     if (s == Network::kInvalidSocket) {
         const int error = Network::lastError();
-        _snprintf(g_archiveText, sizeof(g_archiveText), tr("archive.org %s: 443 %s (%d)  ·  X para diagnóstico"), remote,
+        _snprintf(g_archiveText, sizeof(g_archiveText), tr(Msg::ArchiveStatus), remote,
                   errorName(error), error);
         g_archive = ArchiveState::Failed;
     } else {
@@ -323,7 +323,7 @@ void speedTest(const char* label, bool blocking)
     const bool ok = Http::get("http://10.0.2.2:8000/Halo%20-%20Combat%20Evolved%20%28Europe%29.zip",
                               "Range: bytes=0-31457279\r\n", countSink, &bytes, &response, error, sizeof(error));
     const DWORD ms = GetTickCount() - start;
-    _snprintf(p.result, sizeof(p.result), "%s%.2f MB/s  (%d MB en %lu ms)", ok ? "" : tr("FALLO "),
+    _snprintf(p.result, sizeof(p.result), "%s%.2f MB/s  (%d MB en %lu ms)", ok ? "" : tr(Msg::ProbeFailed),
               bytes / 1048576.0 / (ms / 1000.0 + 0.001), static_cast<int>(bytes / 1048576), ms);
     p.state = ok ? ProbeState::Ok : ProbeState::Failed;
     Network::setBlockingStreams(false);
@@ -585,7 +585,7 @@ void drawDetails(const Ui& ui, float top, const char* title, const char* region,
         Gfx::rect(x, top, kCoverW, kCoverH, 0xFF1C3A22, 0xFF0B160D);
         wrap(Gfx::kLabel, title, x + 10, top + 14, kCoverW - 20, 5, 0xC0FFFFFF);
         if (art && art->thumbnail[0])
-            Gfx::text(Gfx::kSmall, tr("Cargando portada..."), x + 10, top + kCoverH - 26, kTextDim);
+            Gfx::text(Gfx::kSmall, tr(Msg::LoadingCover), x + 10, top + kCoverH - 26, kTextDim);
     }
     float y = top + kCoverH + 8;
     y = wrap(Gfx::kLabel, title, x, y, kCoverW, 2, kText);
@@ -632,20 +632,20 @@ void moveCursor(Cursor& c, unsigned pressed, int count, int visible)
 void drawHeader(const Ui& ui)
 {
     const float w = Gfx::text(Gfx::kTitle, "Classic Xbox Store", kMargin, 14, kText);
-    const char* section = Installer::progress().phase != Installer::Phase::Idle ? tr("Instalando")
-                           : ui.view == View::Store                         ? tr("Tienda")
-                           : ui.view == View::Installed                     ? tr("Instalados")
-                           : ui.view == View::Account                       ? tr("Cuenta")
-                                                                            : tr("Red");
+    const char* section = Installer::progress().phase != Installer::Phase::Idle ? tr(Msg::SectionInstalling)
+                           : ui.view == View::Store                         ? tr(Msg::SectionStore)
+                           : ui.view == View::Installed                     ? tr(Msg::SectionInstalled)
+                           : ui.view == View::Account                       ? tr(Msg::SectionAccount)
+                                                                            : tr(Msg::SectionNetwork);
     Gfx::text(Gfx::kBody, section, kMargin + w + 14, 22, kGreen);
 
     // Red y archive.org, a la derecha, como la temperatura en PKGi.
     char line[160];
     unsigned long color = kTextDim;
     if (g_net == NetState::Starting || g_archive == ArchiveState::Waiting) {
-        _snprintf(line, sizeof(line), tr("Conectando..."));
+        _snprintf(line, sizeof(line), tr(Msg::Connecting));
     } else if (g_archive == ArchiveState::Checking) {
-        _snprintf(line, sizeof(line), tr("%s  ·  buscando archive.org..."), g_ip);
+        _snprintf(line, sizeof(line), tr(Msg::LookingForArchive), g_ip);
     } else if (g_archive == ArchiveState::Ok) {
         _snprintf(line, sizeof(line), "%s  ·  %s", g_ip, g_archiveText);
         color = kGreen;
@@ -682,35 +682,35 @@ void drawFooter(const Ui& ui, const char* left)
     float x = 150;
     if (ui.view == View::Network && ui.proxyPanel) {
         x = 110;
-        if (Route::state() != Route::State::Searching) x = hint(x, y, "A", 0xFF3FB53F, tr("buscar"));
+        if (Route::state() != Route::State::Searching) x = hint(x, y, "A", 0xFF3FB53F, tr(Msg::HintSearch));
         if (Settings::proxyCount() > 0)
-            x = hint(x, y, "Y", 0xFFE0B419, Settings::proxyOn() ? tr("desactivar") : tr("activar"));
-        hint(x, y, "B", 0xFFD03A3A, tr("volver"));
+            x = hint(x, y, "Y", 0xFFE0B419, Settings::proxyOn() ? tr(Msg::HintTurnOff) : tr(Msg::HintTurnOn));
+        hint(x, y, "B", 0xFFD03A3A, tr(Msg::HintBack));
         return;
     } else if (ui.view == View::Network) {
         x = 110;
-        x = hint(x, y, "A", 0xFF3FB53F, tr("probar"));
-        x = hint(x, y, "Y", 0xFFE0B419, tr("proxies"));
-        x = hint(x, y, "B", 0xFFD03A3A, tr("volver"));
-        hint(x, y, "Back", 0xFF707070, tr("salir"));
+        x = hint(x, y, "A", 0xFF3FB53F, tr(Msg::HintTest));
+        x = hint(x, y, "Y", 0xFFE0B419, tr(Msg::HintProxies));
+        x = hint(x, y, "B", 0xFFD03A3A, tr(Msg::HintBack));
+        hint(x, y, "Back", 0xFF707070, tr(Msg::HintExit));
         return;
     } else if (ui.view == View::Account) {
         x = 110;
-        if (Session::loginState() != Session::Login::Working) x = hint(x, y, "A", 0xFF3FB53F, tr("iniciar sesión"));
-        if (strcmp(Session::source(), "consola") == 0) x = hint(x, y, "X", 0xFF2F6FD0, tr("cerrar sesión"));
-        x = hint(x, y, "Y", 0xFFE0B419, tr("idioma"));
-        hint(x, y, "B", 0xFFD03A3A, tr("volver"));
+        if (Session::loginState() != Session::Login::Working) x = hint(x, y, "A", 0xFF3FB53F, tr(Msg::HintSignIn));
+        if (strcmp(Session::source(), "consola") == 0) x = hint(x, y, "X", 0xFF2F6FD0, tr(Msg::HintSignOut));
+        x = hint(x, y, "Y", 0xFFE0B419, tr(Msg::HintLanguage));
+        hint(x, y, "B", 0xFFD03A3A, tr(Msg::HintBack));
         return;
     } else {
         // Installed: B and Y both lead back to the store; only B is shown, so the row fits.
-        if (ui.view == View::Store) x = hint(x, y, "A", 0xFF3FB53F, tr("instalar"));
-        if (ui.view == View::Installed) x = hint(x, y, "A", 0xFF3FB53F, tr("abrir"));
-        if (ui.view == View::Store) x = hint(x, y, "Y", 0xFFE0B419, tr("instalados"));
-        x = hint(x, y, "X", 0xFF2F6FD0, tr("red"));
-        x = hint(x, y, "Start", 0xFF707070, tr("cuenta"));
-        if (ui.view == View::Installed) x = hint(x, y, "B", 0xFFD03A3A, tr("volver"));
+        if (ui.view == View::Store) x = hint(x, y, "A", 0xFF3FB53F, tr(Msg::HintInstall));
+        if (ui.view == View::Installed) x = hint(x, y, "A", 0xFF3FB53F, tr(Msg::HintOpen));
+        if (ui.view == View::Store) x = hint(x, y, "Y", 0xFFE0B419, tr(Msg::HintInstalled));
+        x = hint(x, y, "X", 0xFF2F6FD0, tr(Msg::HintNetwork));
+        x = hint(x, y, "Start", 0xFF707070, tr(Msg::HintAccount));
+        if (ui.view == View::Installed) x = hint(x, y, "B", 0xFFD03A3A, tr(Msg::HintBack));
     }
-    x = hint(x, y, "Back", 0xFF707070, tr("salir"));
+    x = hint(x, y, "Back", 0xFF707070, tr(Msg::HintExit));
 
     // Espacio libre de cada unidad que existe.
     char space[96] = "";
@@ -768,7 +768,7 @@ void drawStore(Ui& ui, DWORD now)
     const int count = static_cast<int>(ui.games.size());
     if (count == 0) {
         chooseArt(ui, nullptr, now);
-        const char* text = ui.state == Catalog::State::Failed ? ui.message.c_str() : tr("Cargando la lista de archive.org...");
+        const char* text = ui.state == Catalog::State::Failed ? ui.message.c_str() : tr(Msg::LoadingList);
         Gfx::text(Gfx::kBody, text, kMargin + 8, kListTopStore + textY,
                   ui.state == Catalog::State::Failed ? kRed : kTextDim);
         return;
@@ -809,14 +809,14 @@ void drawInstalled(Ui& ui, DWORD now)
     const float textY = (kRowHeight - Gfx::lineHeight(Gfx::kBody)) / 2;
     if (!g_drivesReady) {
         chooseArt(ui, nullptr, now);
-        Gfx::text(Gfx::kBody, tr("Buscando juegos..."), kMargin + 8, kListTopInstalled + textY, kTextDim);
+        Gfx::text(Gfx::kBody, tr(Msg::LookingForGames), kMargin + 8, kListTopInstalled + textY, kTextDim);
         return;
     }
     int count = 0;
     const Drives::Game* games = Drives::games(&count);
     if (count == 0) {
         chooseArt(ui, nullptr, now);
-        Gfx::text(Gfx::kBody, tr("No hay juegos en las carpetas de E:, F: ni G:"), kMargin + 8, kListTopInstalled + textY,
+        Gfx::text(Gfx::kBody, tr(Msg::NoGamesFound), kMargin + 8, kListTopInstalled + textY,
                   kTextDim);
         return;
     }
@@ -846,7 +846,7 @@ void drawInstalled(Ui& ui, DWORD now)
         if (row < 0) {
             // Titulo de la seccion, con una linea fina hasta el borde.
             char label[48];
-            _snprintf(label, sizeof(label), "%s  (%d)", row == kGamesHeader ? tr("Juegos") : tr("Aplicaciones"),
+            _snprintf(label, sizeof(label), "%s  (%d)", row == kGamesHeader ? tr(Msg::GamesHeader) : tr(Msg::ApplicationsHeader),
                       row == kGamesHeader ? gameCount : appCount);
             const float w = Gfx::text(Gfx::kLabel, label, kMargin + 8, y + (kRowHeight - Gfx::lineHeight(Gfx::kLabel)) / 2,
                                       kGreen);
@@ -872,7 +872,7 @@ void drawInstalled(Ui& ui, DWORD now)
     const char* paren = strstr(g.name, " (");
     title.assign(g.name, paren ? paren - g.name : strlen(g.name));
     char where[16];
-    _snprintf(where, sizeof(where), tr("En %c:"), g.drive);
+    _snprintf(where, sizeof(where), tr(Msg::OnDrive), g.drive);
     drawDetails(ui, kListTopInstalled, title.c_str(), paren ? paren + 1 : "", where, art);
 }
 
@@ -890,7 +890,7 @@ void drawRecentLog(float y)
         if (!strstr(lines[i], "] http:")) keep[kept++] = lines[i];
     const int room = static_cast<int>((kRuleBottom - 6 - y - 18) / 17);
     if (kept == 0 || room <= 0) return;
-    Gfx::text(Gfx::kSmall, tr("Registro (E:\\TDATA\\FFFF4358\\cxs_log.txt):"), kMargin + 8, y, kTextDim);
+    Gfx::text(Gfx::kSmall, tr(Msg::LogPath), kMargin + 8, y, kTextDim);
     y += 18;
     for (int i = kept > room ? kept - room : 0; i < kept; ++i, y += 17) {
         char fitted[140];
@@ -903,12 +903,12 @@ void drawRecentLog(float y)
 void drawProxyStatus(float y)
 {
     char line[96];
-    if (Settings::proxyCount() == 0) _snprintf(line, sizeof(line), tr("Proxies: ninguno (directo)"));
+    if (Settings::proxyCount() == 0) _snprintf(line, sizeof(line), tr(Msg::ProxiesNone));
     else if (Settings::proxyCount() == 1)
-        _snprintf(line, sizeof(line), "Proxy: %s (%s)", Settings::proxyAt(0), Settings::proxyOn() ? tr("activo") : tr("apagado"));
+        _snprintf(line, sizeof(line), "Proxy: %s (%s)", Settings::proxyAt(0), Settings::proxyOn() ? tr(Msg::ProxyStateOn) : tr(Msg::ProxyStateOff));
     else
-        _snprintf(line, sizeof(line), tr("Proxies: %d, el mejor %s (%s)"), Settings::proxyCount(), Settings::proxyAt(0),
-                  Settings::proxyOn() ? tr("activos") : tr("apagados"));
+        _snprintf(line, sizeof(line), tr(Msg::ProxiesSummary), Settings::proxyCount(), Settings::proxyAt(0),
+                  Settings::proxyOn() ? tr(Msg::ProxiesStateOn) : tr(Msg::ProxiesStateOff));
     Gfx::textRight(Gfx::kSmall, line, Gfx::kWidth - kMargin - 8, y, Settings::proxyOn() ? kGreen : kTextDim);
 }
 
@@ -923,17 +923,17 @@ float drawRoute()
     if (Route::state() == Route::State::Idle) {
         // Sin buscar todavia en esta sesion: la lista guardada.
         if (Settings::proxyCount() == 0) {
-            Gfx::text(Gfx::kBody, tr("No hay proxies guardados. Pulsa A para buscar."), kMargin + 8, y + textY, kTextDim);
+            Gfx::text(Gfx::kBody, tr(Msg::NoSavedProxies), kMargin + 8, y + textY, kTextDim);
             return y + kRowHeight + 8;
         }
         for (int i = 0; i < Settings::proxyCount(); ++i, y += kRowHeight) {
             Gfx::text(Gfx::kBody, Settings::proxyAt(i), kMargin + 8, y + textY, kTextList);
-            Gfx::textRight(Gfx::kBody, i == 0 ? tr("guardado (el mejor)") : tr("guardado"), Gfx::kWidth - kMargin - 8,
+            Gfx::textRight(Gfx::kBody, i == 0 ? tr(Msg::ProxySavedBest) : tr(Msg::ProxySaved), Gfx::kWidth - kMargin - 8,
                            y + textY, Settings::proxyOn() ? kGreen : kTextDim);
         }
         Gfx::text(Gfx::kSmall,
-                  Settings::proxyOn() ? tr("Activos: la mitad de las conexiones va por ellos y, si uno falla, sigue directa.")
-                                      : tr("Desactivados: todo va directo."),
+                  Settings::proxyOn() ? tr(Msg::ProxiesOnHelp)
+                                      : tr(Msg::ProxiesOffHelp),
                   kMargin + 8, y + 4, kTextDim);
         return y + 26;
     }
@@ -943,9 +943,9 @@ float drawRoute()
     for (int i = 0; i < count; ++i, y += kRowHeight) {
         Gfx::text(Gfx::kBody, results[i].label, kMargin + 8, y + textY, kTextList);
         char speed[48];
-        if (!results[i].done) _snprintf(speed, sizeof(speed), tr("probando..."));
-        else if (results[i].speed > 0) _snprintf(speed, sizeof(speed), tr("%.2f MB/s por conexion"), results[i].speed);
-        else _snprintf(speed, sizeof(speed), tr("no funciona"));
+        if (!results[i].done) _snprintf(speed, sizeof(speed), tr(Msg::ProxyTesting));
+        else if (results[i].speed > 0) _snprintf(speed, sizeof(speed), tr(Msg::ProxySpeed), results[i].speed);
+        else _snprintf(speed, sizeof(speed), tr(Msg::ProxyNotWorking));
         Gfx::textRight(Gfx::kBody, speed, Gfx::kWidth - kMargin - 8, y + textY,
                        !results[i].done ? kTextDim : results[i].speed > 0 ? kGreen : kRed);
     }
@@ -959,11 +959,11 @@ float drawProbes()
 {
     const float textY = (kRowHeight - Gfx::lineHeight(Gfx::kBody)) / 2;
     const float top = kListTopInstalled;
-    Gfx::text(Gfx::kLabel, tr("Diagnóstico de red"), kMargin + 8, top + textY, kText);
+    Gfx::text(Gfx::kLabel, tr(Msg::NetworkDiagnostics), kMargin + 8, top + textY, kText);
     drawProxyStatus(top + textY + 2);
     const int count = g_probeCount;
     if (count == 0) {
-        Gfx::text(Gfx::kBody, g_testRunning ? tr("Probando...") : tr("Pulsa A para probar"), kMargin + 8,
+        Gfx::text(Gfx::kBody, g_testRunning ? tr(Msg::Testing) : tr(Msg::PressAToTest), kMargin + 8,
                   top + kRowHeight + textY, kTextDim);
         return top + kRowHeight * 2 + 8;
     }
@@ -973,7 +973,7 @@ float drawProbes()
         Gfx::text(Gfx::kBody, p.label, kMargin + 8, y + textY, kTextList);
         unsigned long color = kTextDim;
         const char* result = p.result;
-        if (p.state == ProbeState::Pending) result = tr("probando...");
+        if (p.state == ProbeState::Pending) result = tr(Msg::ProxyTesting);
         else if (p.state == ProbeState::Ok) color = kGreen;
         else if (p.state == ProbeState::Failed) color = kRed;
         else color = kText;
@@ -990,33 +990,33 @@ void drawAccount(const Ui& ui)
 {
     const float x = kMargin + 8;
     float y = kListTopInstalled + 6;
-    Gfx::text(Gfx::kTitle, tr("Cuenta de archive.org"), x, y, kText);
+    Gfx::text(Gfx::kTitle, tr(Msg::AccountTitle), x, y, kText);
     y += 40;
     if (Session::loggedIn()) {
         char line[160];
-        _snprintf(line, sizeof(line), tr("Sesión iniciada: %s"), Session::user()[0] ? Session::user() : tr("(sin nombre)"));
+        _snprintf(line, sizeof(line), tr(Msg::SignedInAs), Session::user()[0] ? Session::user() : tr(Msg::NoUserName));
         Gfx::text(Gfx::kBody, line, x, y, kGreen);
         y += 24;
         Gfx::text(Gfx::kSmall,
-                  strcmp(Session::source(), "consola") == 0 ? tr("Iniciada en esta consola (T:\\ia_session.json).")
-                                                            : tr("Copiada del PC (ia_session.json junto al default.xbe)."),
+                  strcmp(Session::source(), "consola") == 0 ? tr(Msg::SignedInHere)
+                                                            : tr(Msg::SessionCopiedFromPc),
                   x, y, kTextDim);
     } else {
-        Gfx::text(Gfx::kBody, tr("Sin sesión: archive.org no deja bajar los juegos sin ella."), x, y, kRed);
+        Gfx::text(Gfx::kBody, tr(Msg::NotSignedIn), x, y, kRed);
     }
     y += 40;
     wrap(Gfx::kSmall,
-         tr("Pulsa A para iniciar sesión con tu correo y contraseña de archive.org. La contraseña no se guarda: solo la sesión que devuelve archive.org."),
+         tr(Msg::SignInHelp),
          x, y, Gfx::kWidth - kMargin * 2 - 16, 3, kTextDim);
     y += 60;
     if (g_ip[0]) {
         char web[96];
-        _snprintf(web, sizeof(web), tr("O desde un navegador en tu red: http://%s/"), g_ip);
+        _snprintf(web, sizeof(web), tr(Msg::SignInFromBrowser), g_ip);
         Gfx::text(Gfx::kSmall, web, x, y, kTextDim);
         y += 30;
     }
     char language[96];
-    _snprintf(language, sizeof(language), tr("Idioma: %s  ·  Y para cambiar"), Lang::name(Lang::current()));
+    _snprintf(language, sizeof(language), tr(Msg::LanguageLine), Lang::name(Lang::current()));
     Gfx::text(Gfx::kBody, language, x, y, kText);
     y += 34;
     const Session::Login state = Session::loginState();
@@ -1080,32 +1080,32 @@ void drawConfirm(const Ui& ui)
     panel(x, y, w, h);
     const Catalog::Game& g = ui.confirmGame;
     float ty = y + 16;
-    Gfx::text(Gfx::kSmall, tr("Instalar"), x + 20, ty, kGreen);
+    Gfx::text(Gfx::kSmall, tr(Msg::InstallTitle), x + 20, ty, kGreen);
     ty += 20;
     ty = wrap(Gfx::kTitle, g.title.c_str(), x + 20, ty, w - 40, 2, kText);
     ty += 6;
 
     char line[160], size[24], freeText[24];
     formatSize(g.size, size, sizeof(size));
-    _snprintf(line, sizeof(line), tr("%s  ·  ZIP de %s"), g.region.c_str(), size);
+    _snprintf(line, sizeof(line), tr(Msg::GameSize), g.region.c_str(), size);
     Gfx::text(Gfx::kSmall, line, x + 20, ty, kTextDim);
     ty += 28;
 
     formatSize(static_cast<long long>(driveFree(ui.confirmDrive)), freeText, sizeof(freeText));
-    _snprintf(line, sizeof(line), tr("<  %c:\\Games  >     libre %s"), ui.confirmDrive, freeText);
+    _snprintf(line, sizeof(line), tr(Msg::TargetDrive), ui.confirmDrive, freeText);
     Gfx::text(Gfx::kBody, line, x + 20, ty, kText);
     ty += 24;
     if (Session::loggedIn()) {
-        _snprintf(line, sizeof(line), tr("Sesión de archive.org: %s"), Session::user()[0] ? Session::user() : tr("sí"));
+        _snprintf(line, sizeof(line), tr(Msg::ArchiveSession), Session::user()[0] ? Session::user() : tr(Msg::Yes));
         Gfx::text(Gfx::kSmall, line, x + 20, ty, kTextDim);
     } else {
-        wrap(Gfx::kSmall, tr("Sin sesión de archive.org: pulsa Start para iniciarla aquí mismo"), x + 20, ty,
+        wrap(Gfx::kSmall, tr(Msg::NotSignedInStartHere), x + 20, ty,
              w - 40, 2, kRed);
     }
 
     const float hy = y + h - 34;
-    float hx = hint(x + 20, hy, "A", 0xFF3FB53F, tr("instalar"));
-    hint(hx, hy, "B", 0xFFD03A3A, tr("cancelar"));
+    float hx = hint(x + 20, hy, "A", 0xFF3FB53F, tr(Msg::HintInstall));
+    hint(hx, hy, "B", 0xFFD03A3A, tr(Msg::HintCancel));
 }
 
 void drawResumePrompt(const Ui& ui)
@@ -1113,22 +1113,22 @@ void drawResumePrompt(const Ui& ui)
     const float x = 100, y = 120, w = Gfx::kWidth - 200, h = 220;
     panel(x, y, w, h);
     float ty = y + 16;
-    Gfx::text(Gfx::kSmall, ui.resumeInfo.installing ? tr("Tienes una instalacion a medias") : tr("Tienes una descarga a medias"),
+    Gfx::text(Gfx::kSmall, ui.resumeInfo.installing ? tr(Msg::UnfinishedInstall) : tr(Msg::UnfinishedDownload),
               x + 20, ty, kGreen);
     ty += 20;
     ty = wrap(Gfx::kTitle, ui.resumeInfo.title, x + 20, ty, w - 40, 2, kText) + 6;
     char saved[24], line[160];
     formatSize(ui.resumeInfo.written, saved, sizeof(saved));
-    _snprintf(line, sizeof(line), tr("Llevas %s guardados  ·  %s"), saved, ui.resumeInfo.folder);
+    _snprintf(line, sizeof(line), tr(Msg::SavedSoFar), saved, ui.resumeInfo.folder);
     wrap(Gfx::kSmall, line, x + 20, ty, w - 40, 2, kTextDim);
     ty += 40;
     Gfx::text(Gfx::kSmall,
-              ui.resumeInfo.installing ? tr("Ya esta descargado: solo falta copiar los archivos que faltan.")
-                                       : tr("Se sigue desde el ultimo punto guardado (como mucho se repiten 128 MB)."),
+              ui.resumeInfo.installing ? tr(Msg::ResumeCopyOnly)
+                                       : tr(Msg::ResumeFromCheckpoint),
               x + 20, ty, kTextFaint);
     const float hy = y + h - 34;
-    float hx = hint(x + 20, hy, "A", 0xFF3FB53F, tr("seguir"));
-    hint(hx, hy, "B", 0xFFD03A3A, tr("descartar"));
+    float hx = hint(x + 20, hy, "A", 0xFF3FB53F, tr(Msg::HintContinue));
+    hint(hx, hy, "B", 0xFFD03A3A, tr(Msg::HintDiscard));
 }
 
 void drawInstall(Ui& ui, const Installer::Progress& p, DWORD now)
@@ -1153,8 +1153,8 @@ void drawInstall(Ui& ui, const Installer::Progress& p, DWORD now)
     if (p.phase == Installer::Phase::Done) color = kGreen;
     if (p.phase == Installer::Phase::Failed) color = kRed;
     if (p.phase == Installer::Phase::Cancelled) color = kTextDim;
-    const char* step = p.phase == Installer::Phase::Downloading  ? tr("Paso 1 de 2: descargando")
-                       : p.phase == Installer::Phase::Installing ? tr("Paso 2 de 2: instalando archivos")
+    const char* step = p.phase == Installer::Phase::Downloading  ? tr(Msg::StepDownloading)
+                       : p.phase == Installer::Phase::Installing ? tr(Msg::StepInstalling)
                                                                  : "";
     if (step[0]) {
         Gfx::text(Gfx::kSmall, step, x, y, kGreen);
@@ -1180,7 +1180,7 @@ void drawInstall(Ui& ui, const Installer::Progress& p, DWORD now)
         formatSize(p.done, done, sizeof(done));
         if (p.total > 0) {
             formatSize(p.total, total, sizeof(total));
-            _snprintf(line, sizeof(line), tr("%s de %s  ·  %d%%"), done, total, int(fraction * 100));
+            _snprintf(line, sizeof(line), tr(Msg::ProgressOf), done, total, int(fraction * 100));
         } else {
             _snprintf(line, sizeof(line), "%s", done);
         }
@@ -1192,8 +1192,8 @@ void drawInstall(Ui& ui, const Installer::Progress& p, DWORD now)
             if (p.total > 0) {
                 const int seconds = int((p.total - p.done) / p.speed);
                 char eta[48];
-                if (seconds >= 3600) _snprintf(eta, sizeof(eta), tr("  ·  quedan %d h %d min"), seconds / 3600, seconds / 60 % 60);
-                else _snprintf(eta, sizeof(eta), tr("  ·  quedan %d min"), seconds / 60 + 1);
+                if (seconds >= 3600) _snprintf(eta, sizeof(eta), tr(Msg::TimeLeftHours), seconds / 3600, seconds / 60 % 60);
+                else _snprintf(eta, sizeof(eta), tr(Msg::TimeLeftMinutes), seconds / 60 + 1);
                 strcat(speed, eta);
             }
             Gfx::text(Gfx::kBody, speed, x, y, kTextDim);
@@ -1204,7 +1204,7 @@ void drawInstall(Ui& ui, const Installer::Progress& p, DWORD now)
             }
             if (p.route[0]) {
                 char route[96];
-                _snprintf(route, sizeof(route), tr("Ruta: %s"), p.route);
+                _snprintf(route, sizeof(route), tr(Msg::RouteLine), p.route);
                 Gfx::text(Gfx::kSmall, route, x, y, kTextFaint);
                 y += 20;
             }
@@ -1224,11 +1224,11 @@ void drawInstall(Ui& ui, const Installer::Progress& p, DWORD now)
     if (ui.confirmCancel) {
         const float px = 150, py = 180, pw = Gfx::kWidth - 300, ph = 110;
         panel(px, py, pw, ph);
-        Gfx::textCenter(Gfx::kLabel, tr("¿Cancelar la descarga?"), Gfx::kWidth / 2.0f, py + 20, kText);
-        Gfx::textCenter(Gfx::kSmall, tr("Se borra lo descargado hasta ahora."), Gfx::kWidth / 2.0f, py + 46, kTextDim);
+        Gfx::textCenter(Gfx::kLabel, tr(Msg::CancelDownloadQuestion), Gfx::kWidth / 2.0f, py + 20, kText);
+        Gfx::textCenter(Gfx::kSmall, tr(Msg::CancelDownloadDeletes), Gfx::kWidth / 2.0f, py + 46, kTextDim);
         const float hy = py + ph - 32;
-        float hx = hint(px + 60, hy, "A", 0xFF3FB53F, tr("sí, cancelar"));
-        hint(hx, hy, "B", 0xFFD03A3A, tr("no"));
+        float hx = hint(px + 60, hy, "A", 0xFF3FB53F, tr(Msg::HintYesCancel));
+        hint(hx, hy, "B", 0xFFD03A3A, tr(Msg::No));
     }
 }
 
@@ -1247,17 +1247,17 @@ void draw(Ui& ui, DWORD now)
         const bool working = progress.phase == Installer::Phase::Starting ||
                              progress.phase == Installer::Phase::Downloading ||
                              progress.phase == Installer::Phase::Installing;
-        if (working) hint(kMargin, 414, "B", 0xFFD03A3A, tr("cancelar"));
-        else hint(kMargin, 414, "A", 0xFF3FB53F, tr("volver a la tienda"));
+        if (working) hint(kMargin, 414, "B", 0xFFD03A3A, tr(Msg::HintCancel));
+        else hint(kMargin, 414, "A", 0xFF3FB53F, tr(Msg::HintBackToStore));
         Gfx::endFrame();
         return;
     }
     char left[96];
     if (ui.view == View::Store) {
         drawStore(ui, now);
-        if (ui.games.empty()) _snprintf(left, sizeof(left), tr("Letra %s"), Catalog::letterLabel(ui.letter));
+        if (ui.games.empty()) _snprintf(left, sizeof(left), tr(Msg::LetterGroup), Catalog::letterLabel(ui.letter));
         else if (!ui.message.empty()) _snprintf(left, sizeof(left), "%s", ui.message.c_str());
-        else _snprintf(left, sizeof(left), tr("%d juegos"), static_cast<int>(ui.games.size()));
+        else _snprintf(left, sizeof(left), tr(Msg::GameCount), static_cast<int>(ui.games.size()));
     } else if (ui.view == View::Installed) {
         drawInstalled(ui, now);
         int count = 0;
@@ -1265,16 +1265,16 @@ void draw(Ui& ui, DWORD now)
         int apps = 0;
         const Drives::Game* games = g_drivesReady ? Drives::games(&count) : nullptr;
         for (int i = 0; i < count; ++i) apps += games[i].app ? 1 : 0;
-        _snprintf(left, sizeof(left), tr("%d juegos  ·  %d apps"), count - apps, apps);
+        _snprintf(left, sizeof(left), tr(Msg::GameAndAppCount), count - apps, apps);
         if (ui.launchError[0]) _snprintf(left, sizeof(left), "%s", ui.launchError);
     } else if (ui.view == View::Account) {
         chooseArt(ui, nullptr, now);
-        _snprintf(left, sizeof(left), tr("Cuenta"));
+        _snprintf(left, sizeof(left), tr(Msg::SectionAccount));
     } else {
         chooseArt(ui, nullptr, now);
         const float below = ui.proxyPanel ? drawRoute() : drawProbes();
         drawRecentLog(below);
-        _snprintf(left, sizeof(left), ui.proxyPanel ? "Proxies" : tr("Red"));
+        _snprintf(left, sizeof(left), ui.proxyPanel ? "Proxies" : tr(Msg::SectionNetwork));
     }
     left[sizeof(left) - 1] = 0;
     if (Log::crashText()[0]) _snprintf(left, sizeof(left), "%s", Log::crashText());
@@ -1391,7 +1391,7 @@ void __cdecl main()
                     ui.accountStep = 0;
                 } else if (r == Keyboard::Result::Accepted && ui.accountStep == 1) {
                     ui.loginEmail = ui.keyboard.text();
-                    ui.keyboard.open(tr("Contraseña de archive.org"), "", true);
+                    ui.keyboard.open(tr(Msg::PromptPassword), "", true);
                     ui.accountStep = 2;
                 } else if (r == Keyboard::Result::Accepted) {
                     Session::startLogin(ui.loginEmail.c_str(), ui.keyboard.text().c_str());
@@ -1400,11 +1400,11 @@ void __cdecl main()
                 }
             } else {
                 if ((pressed & kA) && Session::loginState() != Session::Login::Working) {
-                    ui.keyboard.open(tr("Correo de archive.org"), ui.loginEmail.c_str(), false);
+                    ui.keyboard.open(tr(Msg::PromptEmail), ui.loginEmail.c_str(), false);
                     ui.accountStep = 1;
                 }
                 if ((pressed & kX) && strcmp(Session::source(), "consola") == 0) Session::logout();
-                if (pressed & kY) Settings::setLanguage((Lang::current() + 1) % Lang::kCount);   // se guarda
+                if (pressed & kY) Settings::setLanguage(Lang::next(Lang::current()));   // se guarda
                 if (pressed & (kB | kStart)) ui.view = ui.beforeAccount;
             }
             pressed = 0;
@@ -1452,7 +1452,7 @@ void __cdecl main()
                 Gfx::beginFrame(0xFF000000);
                 drawBackground(ui);
                 Gfx::textCenter(Gfx::kTitle, g.name, Gfx::kWidth / 2.0f, 210, kText);
-                Gfx::textCenter(Gfx::kBody, tr("Abriendo..."), Gfx::kWidth / 2.0f, 250, kTextDim);
+                Gfx::textCenter(Gfx::kBody, tr(Msg::Opening), Gfx::kWidth / 2.0f, 250, kTextDim);
                 Gfx::endFrame();
                 Gfx::persist();
                 // XLaunchNewImage solo admite rutas en D:: se apunta D: a la carpeta del
@@ -1469,18 +1469,18 @@ void __cdecl main()
                 }
                 // Solo se llega aqui si no arranco. D: vuelve a la carpeta de la tienda.
                 Drives::mount();
-                _snprintf(ui.launchError, sizeof(ui.launchError), tr("No se pudo abrir %s"), g.name);
+                _snprintf(ui.launchError, sizeof(ui.launchError), tr(Msg::CannotOpen), g.name);
             }
         } else if (ui.view == View::Network && ui.proxyPanel) {
             // Proxies: todo lo del proxy en un sitio (buscar, activar, desactivar).
             if ((pressed & kA) && Route::state() != Route::State::Searching) Route::startSearch();
             if (pressed & kY) {
                 if (Settings::proxyCount() == 0) {
-                    _snprintf(ui.toast, sizeof(ui.toast), tr("No hay proxies guardados: pulsa A para buscar"));
+                    _snprintf(ui.toast, sizeof(ui.toast), tr(Msg::NoSavedProxiesStatus));
                 } else {
                     Settings::setProxyOn(!Settings::proxyOn());
-                    _snprintf(ui.toast, sizeof(ui.toast), Settings::proxyOn() ? tr("Proxies activados (%d)")
-                                                                             : tr("Proxies desactivados: todo directo"),
+                    _snprintf(ui.toast, sizeof(ui.toast), Settings::proxyOn() ? tr(Msg::ProxiesOn)
+                                                                             : tr(Msg::ProxiesOff),
                               Settings::proxyCount());
                 }
                 ui.toastUntil = now + 3000;

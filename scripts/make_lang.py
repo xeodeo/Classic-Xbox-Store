@@ -1,29 +1,189 @@
-"""Genera src/ui/LangTable.inc desde scripts/translations.py.
+"""Generate the UI message table from the catalogs in lang/.
 
-    python scripts/make_lang.py
+    python3 -I scripts/make_lang.py LANG_DIR SRC_DIR OUT_DIR
+
+Each catalog lang/<code>.txt holds lines `Id = "text"`, where text is the body
+of a C string literal with no escapes other than \\ \" \n \t. en.txt is the reference: every other catalog must hold
+the same ids with the same printf conversions in the same order, and every id
+must appear in SRC_DIR as Msg::Id outside comments. Writes OUT_DIR/LangMessages.h (enum class
+Msg) and OUT_DIR/LangTable.inc (language codes and texts, English first).
 """
+from __future__ import annotations
+
+import dataclasses
+import enum
 import os
+import re
 import sys
 
-sys.path.insert(0, os.path.dirname(__file__))
-from translations import TEXTS  # noqa: E402
+REFERENCE = 'en'
+LINE = re.compile(r'^([A-Za-z][A-Za-z0-9]*)\s*=\s*"((?:[^"\\]|\\[\\"nt])*)"\s*$')
+# A % that does not start one of these is reported rather than ignored.
+CONVERSION = re.compile(r'%(?:[-+ #0]*\d*(?:\.\d+)?(?:I64|ll|l|h)?[diouxXcsfeEgGp]|%)?')
+USE = re.compile(r'\bMsg::([A-Za-z][A-Za-z0-9]*)')
+# Literals are matched so that // or /* inside them does not start a comment.
+COMMENT_OR_LITERAL = re.compile(r'"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|//[^\n]*|/\*.*?\*/', re.S)
 
-OUT = os.path.join(os.path.dirname(__file__), '..', 'src', 'ui', 'LangTable.inc')
+
+class Kind(enum.Enum):
+    MALFORMED = 'malformed line'
+    DUPLICATE = 'duplicate id'
+    MISSING = 'missing'
+    UNKNOWN = 'id not in the reference catalog'
+    UNUSED = 'id not used in the source'
+    PLACEHOLDERS = 'conversions differ from the reference'
+    CONVERSION = 'unsupported printf conversion'
+    ENCODING = 'not UTF-8'
 
 
-def c_string(text):
-    return '"' + text.replace('\\', '\\\\').replace('"', '\\"') + '"'
+@dataclasses.dataclass
+class CatalogError:
+    kind: Kind
+    path: str
+    line: int | None = None
+    message_id: str | None = None
+
+    def __str__(self):
+        where = self.path if self.line is None else f'{self.path}:{self.line}'
+        return f'{where}: {self.kind.value}' + (f': {self.message_id}' if self.message_id else '')
+
+
+class CatalogErrors(Exception):
+    def __init__(self, errors):
+        super().__init__('\n'.join(str(e) for e in errors))
+        self.errors = errors
+
+
+@dataclasses.dataclass
+class Message:
+    text: str
+    line: int
+
+
+def parse_catalog(path, errors):
+    messages = {}
+    try:
+        with open(path, encoding='utf-8') as f:
+            lines = f.read().splitlines()
+    except UnicodeDecodeError:
+        errors.append(CatalogError(Kind.ENCODING, path))
+        return messages
+    for number, raw in enumerate(lines, 1):
+        line = raw.strip()
+        if not line or line.startswith('#'):
+            continue
+        match = LINE.match(line)
+        if not match:
+            errors.append(CatalogError(Kind.MALFORMED, path, number))
+            continue
+        message_id, text = match.groups()
+        if message_id in messages:
+            errors.append(CatalogError(Kind.DUPLICATE, path, number, message_id))
+            continue
+        messages[message_id] = Message(text, number)
+    return messages
+
+
+def conversions(text):
+    """The printf conversions in text, or None if a % starts none of them."""
+    found = [match.group(0) for match in CONVERSION.finditer(text)]
+    return None if '%' in found else found
+
+
+def strip_comments(source):
+    return COMMENT_OR_LITERAL.sub(lambda m: m.group(0) if m.group(0)[0] in '"\'' else ' ', source)
+
+
+def used_ids(src_dir):
+    ids = set()
+    for directory, _, names in os.walk(src_dir):
+        for name in names:
+            if name.endswith(('.cpp', '.h', '.c')):
+                with open(os.path.join(directory, name), encoding='utf-8') as f:
+                    ids.update(USE.findall(strip_comments(f.read())))
+    return ids
+
+
+def check(catalogs, paths, used, errors):
+    reference = catalogs[REFERENCE]
+    for code, messages in catalogs.items():
+        for message_id, message in messages.items():
+            if conversions(message.text) is None:
+                errors.append(CatalogError(Kind.CONVERSION, paths[code], message.line, message_id))
+    for message_id, message in reference.items():
+        if message_id not in used:
+            errors.append(CatalogError(Kind.UNUSED, paths[REFERENCE], message.line, message_id))
+    for code, messages in catalogs.items():
+        if code == REFERENCE:
+            continue
+        for message_id in reference:
+            if message_id not in messages:
+                errors.append(CatalogError(Kind.MISSING, paths[code], None, message_id))
+        for message_id, message in messages.items():
+            if message_id not in reference:
+                errors.append(CatalogError(Kind.UNKNOWN, paths[code], message.line, message_id))
+            elif conversions(message.text) not in (None, conversions(reference[message_id].text)):
+                errors.append(CatalogError(Kind.PLACEHOLDERS, paths[code], message.line, message_id))
+
+
+def render_messages(ids):
+    lines = ['// Generated by scripts/make_lang.py from lang/*.txt. Do not edit.\n',
+             '#pragma once\n\n',
+             'enum class Msg : unsigned short\n{\n']
+    lines += [f'    {message_id},\n' for message_id in ids]
+    lines += ['};\n\n', f'const int kMessageCount = {len(ids)};\n']
+    return ''.join(lines)
+
+
+def render_table(catalogs, ids):
+    lines = ['// Generated by scripts/make_lang.py from lang/*.txt. Do not edit.\n',
+             f'const int kLanguageCount = {len(catalogs)};\n',
+             'const char* const kLanguageCodes[kLanguageCount] = {'
+             + ', '.join(f'"{code}"' for code in catalogs) + '};\n\n',
+             'const char* const kTexts[][kMessageCount] = {\n']
+    for code, messages in catalogs.items():
+        lines.append(f'    {{ // {code}\n')
+        lines += [f'        "{messages[message_id].text}",\n' for message_id in ids]
+        lines.append('    },\n')
+    lines.append('};\n')
+    return ''.join(lines)
+
+
+def generate(lang_dir, src_dir, out_dir):
+    errors = []
+    codes = sorted(name[:-4] for name in os.listdir(lang_dir) if name.endswith('.txt'))
+    paths = {code: os.path.join(lang_dir, code + '.txt') for code in codes}
+    if REFERENCE not in paths:
+        raise CatalogErrors([CatalogError(Kind.MISSING, os.path.join(lang_dir, REFERENCE + '.txt'))])
+    codes.remove(REFERENCE)
+    catalogs = {code: parse_catalog(paths[code], errors) for code in [REFERENCE] + codes}
+    if errors:
+        raise CatalogErrors(errors)
+    check(catalogs, paths, used_ids(src_dir), errors)
+    if errors:
+        raise CatalogErrors(errors)
+    ids = list(catalogs[REFERENCE])
+    os.makedirs(out_dir, exist_ok=True)
+    for name, text in (('LangMessages.h', render_messages(ids)), ('LangTable.inc', render_table(catalogs, ids))):
+        write_if_changed(os.path.join(out_dir, name), text)
+
+
+def write_if_changed(path, text):
+    # The table is regenerated on every source change; an unchanged header must
+    # keep its timestamp so the files that include it are not recompiled.
+    if os.path.exists(path):
+        with open(path, encoding='utf-8', newline='') as f:
+            if f.read() == text:
+                return
+    with open(path, 'w', encoding='utf-8', newline='\n') as f:
+        f.write(text)
 
 
 def main():
-    lines = ['// Generado por scripts/make_lang.py desde scripts/translations.py: no editar.\n',
-             '// {español (como esta en el codigo), ingles, portugues}\n']
-    for spanish in sorted(TEXTS, key=lambda s: s.encode('utf-8')):
-        english, portuguese = TEXTS[spanish]
-        lines.append(f'{{{c_string(spanish)}, {c_string(english)}, {c_string(portuguese)}}},\n')
-    with open(OUT, 'w', encoding='utf-8', newline='\n') as f:
-        f.writelines(lines)
-    print(f'{len(TEXTS)} textos -> {os.path.normpath(OUT)}')
+    try:
+        generate(*sys.argv[1:4])
+    except CatalogErrors as e:
+        sys.exit(str(e))
 
 
 if __name__ == '__main__':

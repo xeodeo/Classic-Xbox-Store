@@ -1,13 +1,24 @@
 # Host tests for code without Xbox dependencies.
 CXX ?= g++
-CXXFLAGS = -std=c++17 -Wall -Wextra -Werror -g -fsanitize=address,undefined -I../src
+PYTHON ?= python3
+CXXFLAGS = -std=c++17 -Wall -Wextra -Werror -g -fsanitize=address,undefined -I../src -Iout/gen
 
-run: out/test_webform
+run: out/test_webform out/test_lang
 	out/test_webform
+	out/test_lang
+	$(PYTHON) -I test_make_lang.py
 
 out/test_webform: test_webform.cpp ../src/net/WebForm.cpp ../src/net/WebForm.h
 	mkdir -p out
 	$(CXX) $(CXXFLAGS) -o $@ test_webform.cpp ../src/net/WebForm.cpp
+
+out/gen/LangMessages.h: ../scripts/make_lang.py $(wildcard ../lang/*.txt) $(shell find ../src -name '*.cpp' -o -name '*.h')
+	$(PYTHON) -I ../scripts/make_lang.py ../lang ../src out/gen
+
+out/gen/LangTable.inc: out/gen/LangMessages.h
+
+out/test_lang: test_lang.cpp ../src/ui/Lang.cpp ../src/ui/Lang.h out/gen/LangMessages.h out/gen/LangTable.inc
+	$(CXX) $(CXXFLAGS) -o $@ test_lang.cpp ../src/ui/Lang.cpp
 
 clean:
 	rm -rf out

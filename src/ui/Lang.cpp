@@ -1,28 +1,20 @@
 #include "ui/Lang.h"
 
-#include <stdlib.h>
 #include <string.h>
 
 namespace
 {
-struct Entry
+#include "LangTable.inc"
+
+static_assert(static_cast<int>(Lang::Language::Portuguese) + 1 == kLanguageCount,
+              "Lang::Language must list every catalog in lang/");
+
+// Read by the web login thread.
+volatile Lang::Language s_language = Lang::Language::English;
+
+const char* text(Lang::Language language, Msg message)
 {
-    const char* spanish;
-    const char* english;
-    const char* portuguese;
-};
-
-// Ordenada por bytes del texto en español (la genera scripts/make_lang.py).
-const Entry kTable[] = {
-#include "ui/LangTable.inc"
-};
-const int kCount = sizeof(kTable) / sizeof(kTable[0]);
-
-volatile Lang::Language s_language = Lang::kEnglish;
-
-int compare(const void* key, const void* item)
-{
-    return strcmp(static_cast<const char*>(key), static_cast<const Entry*>(item)->spanish);
+    return kTexts[static_cast<int>(language)][static_cast<int>(message)];
 }
 } // namespace
 
@@ -35,40 +27,34 @@ Language current()
 
 void set(Language language)
 {
-    if (language >= 0 && language < kCount) s_language = language;
+    s_language = language;
+}
+
+Language next(Language language)
+{
+    return static_cast<Language>((static_cast<int>(language) + 1) % kLanguageCount);
 }
 
 const char* name(Language language)
 {
-    switch (language) {
-    case kSpanish: return "Español";
-    case kPortuguese: return "Português";
-    default: return "English";
-    }
+    return text(language, Msg::LanguageName);
 }
 
 const char* code(Language language)
 {
-    switch (language) {
-    case kSpanish: return "es";
-    case kPortuguese: return "pt";
-    default: return "en";
-    }
+    return kLanguageCodes[static_cast<int>(language)];
 }
 
-Language fromCode(const char* text)
+std::optional<Language> fromCode(const char* code)
 {
-    if (text && strcmp(text, "es") == 0) return kSpanish;
-    if (text && strcmp(text, "pt") == 0) return kPortuguese;
-    return kEnglish;
+    if (!code) return std::nullopt;
+    for (int i = 0; i < kLanguageCount; ++i)
+        if (strcmp(code, kLanguageCodes[i]) == 0) return static_cast<Language>(i);
+    return std::nullopt;
 }
 } // namespace Lang
 
-const char* tr(const char* spanish)
+const char* tr(Msg message)
 {
-    const Lang::Language language = s_language;
-    if (!spanish || language == Lang::kSpanish) return spanish;
-    const Entry* e = static_cast<const Entry*>(bsearch(spanish, kTable, kCount, sizeof(Entry), compare));
-    if (!e) return spanish;
-    return language == Lang::kPortuguese ? e->portuguese : e->english;
+    return text(s_language, message);
 }

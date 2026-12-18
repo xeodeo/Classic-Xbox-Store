@@ -14,7 +14,6 @@ const char* const kRows[4] = {"1234567890", "qwertyuiop", "asdfghjkl@", "zxcvbnm
 const char* const kSymbolsShifted[4] = {"!#$%&*()+=", "QWERTYUIOP", "ASDFGHJKL@", "ZXCVBNM,?/"};
 const int kColumns = 10;
 const int kSpecialCount = 4;
-const char* const kSpecial[kSpecialCount] = {"Espacio", ".com", "Borrar", "Listo"};
 
 const unsigned long kText = 0xFFF2F7F2;
 const unsigned long kTextDim = 0xFF8FA88F;
@@ -102,14 +101,15 @@ void Keyboard::draw() const
             Gfx::textCenter(Gfx::kBody, label, x + kKeyW / 2, y + (kKeyH - Gfx::lineHeight(Gfx::kBody)) / 2, kText);
         }
     const float specialW = (width - (kSpecialCount - 1) * kGap) / kSpecialCount;
+    const char* const special[kSpecialCount] = {tr(Msg::KeySpace), ".com", tr(Msg::KeyDelete), tr(Msg::KeyDone)};
     for (int c = 0; c < kSpecialCount; ++c) {
         const float x = x0 + c * (specialW + kGap), y = y0 + 4 * (kKeyH + kGap);
         const bool focus = m_row == 4 && c == m_column;
         Gfx::roundRect(x, y, specialW, kKeyH, 6, focus ? kKeyFocus : kKey, focus ? 0xFF1E7E1E : kKey);
-        Gfx::textCenter(Gfx::kBody, tr(kSpecial[c]), x + specialW / 2, y + (kKeyH - Gfx::lineHeight(Gfx::kBody)) / 2, kText);
+        Gfx::textCenter(Gfx::kBody, special[c], x + specialW / 2, y + (kKeyH - Gfx::lineHeight(Gfx::kBody)) / 2, kText);
     }
 
-    const char* help = m_secret ? tr("A escribir   X borrar   Y mayusculas   Back ver   Start aceptar   B cancelar")
-                                : tr("A escribir   X borrar   Y mayusculas   Start aceptar   B cancelar");
+    const char* help = m_secret ? tr(Msg::KeyboardHelpPassword)
+                                : tr(Msg::KeyboardHelp);
     Gfx::textCenter(Gfx::kSmall, help, Gfx::kWidth / 2.0f, y0 + 5 * (kKeyH + kGap) + 10, kTextDim);
 }

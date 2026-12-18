@@ -91,7 +91,7 @@ void sendPage(SOCKET s, const char* status, const std::string& content)
         "body{font-family:sans-serif;max-width:26em;margin:3em auto;padding:0 1em;background:#111;color:#eee}"
         "input{display:block;width:100%;box-sizing:border-box;margin:.3em 0 1em;padding:.5em;font-size:1em}"
         "button{padding:.6em 1.2em;font-size:1em}a{color:#7c7}"
-        "</style></head><body><h1>" + WebForm::htmlEscape(tr("Cuenta de archive.org")) + "</h1>" + content +
+        "</style></head><body><h1>" + WebForm::htmlEscape(tr(Msg::AccountTitle)) + "</h1>" + content +
         "</body></html>";
     sendAll(s, std::string("HTTP/1.0 ") + status +
                    "\r\nContent-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\n"
@@ -107,17 +107,17 @@ std::string form(const char* notice)
 {
     return (notice ? paragraph(notice) : std::string()) +
            "<form method=\"post\" action=\"/login\">"
-           "<label>" + WebForm::htmlEscape(tr("Correo")) +
+           "<label>" + WebForm::htmlEscape(tr(Msg::WebEmail)) +
            "<input name=\"email\" type=\"email\" autocomplete=\"username\" required></label>"
-           "<label>" + WebForm::htmlEscape(tr("Contrasena")) +
+           "<label>" + WebForm::htmlEscape(tr(Msg::WebPassword)) +
            "<input name=\"password\" type=\"password\" autocomplete=\"current-password\" required></label>"
-           "<button type=\"submit\">" + WebForm::htmlEscape(tr("Iniciar sesion")) + "</button></form>" +
-           paragraph(tr("La contrasena no se guarda: solo la sesion que devuelve archive.org."));
+           "<button type=\"submit\">" + WebForm::htmlEscape(tr(Msg::WebSignIn)) + "</button></form>" +
+           paragraph(tr(Msg::WebPasswordNotStored));
 }
 
 std::string closed()
 {
-    return paragraph(tr("Abre la pantalla de cuenta en la consola (Start) para iniciar sesion desde aqui."));
+    return paragraph(tr(Msg::WebOpenAccountScreen));
 }
 
 std::string login(const std::string& body)
@@ -126,16 +126,16 @@ std::string login(const std::string& body)
     std::optional<std::string> password = WebForm::field(body, "password");
     std::string result;
     if (!email || !password || email->empty() || password->empty()) {
-        result = form(tr("Escribe el correo y la contrasena."));
+        result = form(tr(Msg::WebEnterCredentials));
     } else if (!Session::startLogin(email->c_str(), password->c_str())) {
-        result = form(tr("Ya se esta iniciando una sesion."));
+        result = form(tr(Msg::WebSignInBusy));
     } else {
         const DWORD start = GetTickCount();
         while (Session::loginState() == Session::Login::Working && GetTickCount() - start < kLoginTimeoutMs)
             Sleep(200);
         const std::string message = Session::loginMessageText();
         if (Session::loginState() == Session::Login::Ok)
-            result = paragraph(message.c_str()) + paragraph(tr("Ya puedes cerrar esta pagina."));
+            result = paragraph(message.c_str()) + paragraph(tr(Msg::WebClosePage));
         else
             result = form(message.c_str());
     }
@@ -150,16 +150,16 @@ void handle(SOCKET s)
     const std::optional<WebForm::Head> head = readRequest(s, body);
     const bool accepting = s_accepting != 0;
     if (!head) {
-        sendPage(s, "400 Bad Request", paragraph(tr("Peticion no valida.")));
+        sendPage(s, "400 Bad Request", paragraph(tr(Msg::WebInvalidRequest)));
     } else if (WebForm::isIndex(head->path) && head->method == "GET") {
         sendPage(s, "200 OK", accepting ? form(nullptr) : closed());
     } else if (head->path == "/login" && head->method == "POST") {
         if (!WebForm::sameOrigin(*head))
-            sendPage(s, "403 Forbidden", paragraph(tr("Peticion no valida.")));
+            sendPage(s, "403 Forbidden", paragraph(tr(Msg::WebInvalidRequest)));
         else
             sendPage(s, "200 OK", accepting ? login(body) : closed());
     } else {
-        sendPage(s, "404 Not Found", paragraph(tr("No existe.")) + "<p><a href=\"/\">/</a></p>");
+        sendPage(s, "404 Not Found", paragraph(tr(Msg::WebNotFound)) + "<p><a href=\"/\">/</a></p>");
     }
     wipe(body);
 }

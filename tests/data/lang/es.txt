@@ -1,0 +1,5 @@
+LanguageName = "Español"
+Saved = "%d MB guardados en %s"
+
+Path = "Registro (E:\\cxs_log.txt): \"x\""
+Progress = "%I64d de %lu  %.2f MB/s  %d%%  0x%04x  %c:  %u"
