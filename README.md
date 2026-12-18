@@ -107,6 +107,7 @@ The XDK compiler is Visual C++ 7.1 (2003), which doesn't understand C++17. So tw
 1. Copy the contents of `bin/iso/` (or the release zip) to a hard drive folder (over FTP from the dashboard), e.g. `F:\Apps\Classic Xbox Store\`.
 2. Launch it from the dashboard.
 3. Log in with **Start** (or copy Classic Xbox Loader's `ia_session.json` next to `default.xbe`).
+   While the Account screen is open, you can also log in from a browser at `http://<console IP>/`.
 
 | Button | Store | Installed | Network |
 |---|---|---|---|

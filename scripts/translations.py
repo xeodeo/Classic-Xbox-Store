@@ -120,6 +120,23 @@ TEXTS = {
 
     # --- cuenta ---
     "Cuenta de archive.org": ("archive.org account", "Conta do archive.org"),
+    # --- inicio de sesion desde el navegador (net/WebLogin.cpp) ---
+    "O desde un navegador en tu red: http://%s/": ("Or from a browser on your network: http://%s/",
+                                                   "Ou de um navegador na sua rede: http://%s/"),
+    "Correo": ("Email", "E-mail"),
+    "Contrasena": ("Password", "Senha"),
+    "Iniciar sesion": ("Sign in", "Entrar"),
+    "La contrasena no se guarda: solo la sesion que devuelve archive.org.": (
+        "The password is not stored: only the session archive.org returns.",
+        "A senha nao e guardada: so a sessao que o archive.org devolve."),
+    "Abre la pantalla de cuenta en la consola (Start) para iniciar sesion desde aqui.": (
+        "Open the account screen on the console (Start) to sign in from here.",
+        "Abra a tela de conta no console (Start) para entrar por aqui."),
+    "Escribe el correo y la contrasena.": ("Enter the email and the password.", "Digite o e-mail e a senha."),
+    "Ya se esta iniciando una sesion.": ("A sign-in is already in progress.", "Ja ha um login em andamento."),
+    "Ya puedes cerrar esta pagina.": ("You can close this page now.", "Ja pode fechar esta pagina."),
+    "Peticion no valida.": ("Invalid request.", "Pedido invalido."),
+    "No existe.": ("Not found.", "Nao existe."),
     "Sesión iniciada: %s": ("Signed in: %s", "Conectado: %s"),
     "(sin nombre)": ("(no name)", "(sem nome)"),
     "Iniciada en esta consola (T:\\ia_session.json).": ("Signed in on this console (T:\\ia_session.json).",

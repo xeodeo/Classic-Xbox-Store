@@ -19,6 +19,7 @@
 #include <vector>
 
 #include "net/Http.h"
+#include "net/WebLogin.h"
 #include "store/Art.h"
 #include "store/Catalog.h"
 #include "store/Installer.h"
@@ -254,6 +255,7 @@ DWORD WINAPI testThread(void*)
         InterlockedExchange(&g_testRunning, 0);
         return 0;
     }
+    WebLogin::start();
 
     g_archive = ArchiveState::Checking;
     unsigned long address = 0;
@@ -1004,6 +1006,12 @@ void drawAccount(const Ui& ui)
          tr("Pulsa A para iniciar sesión con tu correo y contraseña de archive.org. La contraseña no se guarda: solo la sesión que devuelve archive.org."),
          x, y, Gfx::kWidth - kMargin * 2 - 16, 3, kTextDim);
     y += 60;
+    if (g_ip[0]) {
+        char web[96];
+        _snprintf(web, sizeof(web), tr("O desde un navegador en tu red: http://%s/"), g_ip);
+        Gfx::text(Gfx::kSmall, web, x, y, kTextDim);
+        y += 30;
+    }
     char language[96];
     _snprintf(language, sizeof(language), tr("Idioma: %s  ·  Y para cambiar"), Lang::name(Lang::current()));
     Gfx::text(Gfx::kBody, language, x, y, kText);
@@ -1522,6 +1530,7 @@ void __cdecl main()
             Installer::start(game, 'E');
         }
 #endif
+        WebLogin::setAccepting(ui.view == View::Account && ui.accountStep == 0);
         adoptArt(ui);
         animateBackground(ui, dt);
         draw(ui, now);

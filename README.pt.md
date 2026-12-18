@@ -107,6 +107,7 @@ O compilador do XDK é o Visual C++ 7.1 (2003), que não entende C++17. Então d
 1. Copie o conteúdo de `bin/iso/` (ou do zip da release) para uma pasta do HD (por FTP pelo painel), por exemplo `F:\Apps\Classic Xbox Store\`.
 2. Abra pelo painel.
 3. Entre na conta com **Start** (ou copie o `ia_session.json` do Classic Xbox Loader junto ao `default.xbe`).
+   Com a tela de conta aberta, tambem da para entrar de um navegador em `http://<IP do console>/`.
 
 | Botão | Loja | Instalados | Rede |
 |---|---|---|---|

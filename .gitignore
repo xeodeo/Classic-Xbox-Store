@@ -25,3 +25,6 @@ buzon/
 
 # Los genera el bundler del XDK en cada compilacion
 assets/icon/*.h
+
+# Host tests
+tests/out/
