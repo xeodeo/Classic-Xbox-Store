@@ -367,7 +367,7 @@ void startTest()
 // In Store and Installed the selected game shows its background behind (faded)
 // and its cover on the right; the art comes from store/Art on another thread.
 
-enum class View { Store, Installed, Queue, Network, Account };
+enum class View { Store, Installed, Queue, Network, Settings };
 
 const float kRuleTop = 50;
 const float kLettersY = 56;
@@ -406,8 +406,8 @@ struct Ui {
     View before = View::Store;   // where X returns to from Network
     int letter = 1;              // A
     Cursor store, installed, queue;
-    // Account (Start): menu, or keyboard for the email (1) or the password (2).
-    View beforeAccount = View::Store;
+    // Settings (Start): menu, or keyboard for the email (1) or the password (2).
+    View beforeSettings = View::Store;
     int accountStep = 0;
     std::string loginEmail;
     Keyboard keyboard;
@@ -666,7 +666,7 @@ void drawHeader(const Ui& ui)
     const char* section = ui.view == View::Store       ? tr(Msg::SectionStore)
                           : ui.view == View::Installed ? tr(Msg::SectionInstalled)
                           : ui.view == View::Queue     ? tr(Msg::SectionQueue)
-                          : ui.view == View::Account   ? tr(Msg::SectionAccount)
+                          : ui.view == View::Settings   ? tr(Msg::SectionSettings)
                                                        : tr(Msg::SectionNetwork);
     const float sw = Gfx::text(Gfx::kBody, section, kMargin + w + 14, 22, kGreen);
     char status[64];
@@ -727,7 +727,7 @@ void drawFooter(const Ui& ui, const char* left)
         x = hint(x, y, "Y", 0xFFE0B419, tr(Msg::HintProxies));
         hint(x, y, "B", 0xFFD03A3A, tr(Msg::HintBack));
         return;
-    } else if (ui.view == View::Account) {
+    } else if (ui.view == View::Settings) {
         x = 110;
         if (Session::loginState() != Session::Login::Working) x = hint(x, y, "A", 0xFF3FB53F, tr(Msg::HintSignIn));
         if (Session::source() == Session::Source::Console) x = hint(x, y, "X", 0xFF2F6FD0, tr(Msg::HintSignOut));
@@ -737,7 +737,12 @@ void drawFooter(const Ui& ui, const char* left)
     } else {
         // Y goes on to the next view; B leads back to the store and is not shown, so the row fits.
         if (ui.view == View::Store) x = hint(x, y, "A", 0xFF3FB53F, tr(Msg::HintInstall));
-        if (ui.view == View::Installed) x = hint(x, y, "A", 0xFF3FB53F, tr(Msg::HintOpen));
+        if (ui.view == View::Installed && g_drivesReady) {
+            int count = 0;
+            const Drives::Game* games = Drives::games(&count);
+            if (ui.installed.selected < count && !games[ui.installed.selected].image)
+                x = hint(x, y, "A", 0xFF3FB53F, tr(Msg::HintOpen));
+        }
         if (ui.view == View::Queue && !g_queue.entries().empty())
             x = hint(x, y, "A", 0xFF3FB53F, tr(Msg::HintOptions));
         x = hint(x, y, "Y", 0xFFE0B419,
@@ -745,7 +750,7 @@ void drawFooter(const Ui& ui, const char* left)
                  : ui.view == View::Installed ? tr(Msg::HintQueue)
                                               : tr(Msg::HintStore));
         x = hint(x, y, "X", 0xFF2F6FD0, tr(Msg::HintNetwork));
-        x = hint(x, y, "Start", 0xFF707070, tr(Msg::HintAccount));
+        x = hint(x, y, "Start", 0xFF707070, tr(Msg::HintSettings));
     }
     if (ui.view == View::Store) x = hint(x, y, "Back", 0xFF707070, tr(Msg::HintExit));
 
@@ -891,9 +896,13 @@ void drawInstalled(Ui& ui, DWORD now)
         if (selected) Gfx::rect(kMargin, y, kListRight - kMargin, kRowHeight, kSelected, kSelected);
         char drive[4] = {g.drive, ':', 0};
         Gfx::text(Gfx::kBody, drive, kMargin + 8, y + textY, selected ? kText : kTextDim);
+        const float tag = g.image ? Gfx::textWidth(Gfx::kSmall, "XISO") + 12 : 0;
         char name[64];
-        fit(Gfx::kBody, g.name, kListRight - kMargin - 56, name, sizeof(name));
+        fit(Gfx::kBody, g.name, kListRight - kMargin - 56 - tag, name, sizeof(name));
         Gfx::text(Gfx::kBody, name, kMargin + 40, y + textY, selected ? 0xFFFFFFFF : kTextList);
+        if (g.image)
+            Gfx::textRight(Gfx::kSmall, "XISO", kListRight - 8, y + (kRowHeight - Gfx::lineHeight(Gfx::kSmall)) / 2,
+                           kTextDim);
     }
     drawScrollbar(kListTopInstalled, kInstalledRows, rowCount, scroll);
 
@@ -904,8 +913,13 @@ void drawInstalled(Ui& ui, DWORD now)
     std::string title, region;
     const char* paren = strstr(g.name, " (");
     title.assign(g.name, paren ? paren - g.name : strlen(g.name));
-    char where[16];
+    char where[96];
     _snprintf(where, sizeof(where), tr(Msg::OnDrive), g.drive);
+    if (g.image) {
+        const size_t used = strlen(where);
+        _snprintf(where + used, sizeof(where) - used, " %s", tr(Msg::IsoOpenFromDashboard));
+        where[sizeof(where) - 1] = 0;
+    }
     drawDetails(ui, kListTopInstalled, title.c_str(), paren ? paren + 1 : "", where, art);
 }
 
@@ -1015,7 +1029,7 @@ float drawProbes()
     return top + (count + 1) * kRowHeight + 12;
 }
 
-void drawAccount(const Ui& ui)
+void drawSettings(const Ui& ui)
 {
     const float x = kMargin + 8;
     float y = kListTopInstalled + 6;
@@ -1047,6 +1061,11 @@ void drawAccount(const Ui& ui)
     char language[96];
     _snprintf(language, sizeof(language), tr(Msg::LanguageLine), Lang::name(Lang::current()));
     Gfx::text(Gfx::kBody, language, x, y, kText);
+    y += 26;
+    char format[128];
+    _snprintf(format, sizeof(format), tr(Msg::InstallFormatLine),
+              Settings::installFormat() == Settings::InstallFormat::Xiso ? tr(Msg::FormatXiso) : tr(Msg::FormatFiles));
+    Gfx::text(Gfx::kBody, format, x, y, kText);
     y += 34;
     const Session::Login state = Session::loginState();
     if (state != Session::Login::Idle)
@@ -1404,9 +1423,9 @@ void draw(Ui& ui, DWORD now)
     } else if (ui.view == View::Queue) {
         drawQueue(ui, Installer::progress(), now);
         _snprintf(left, sizeof(left), tr(Msg::QueueCount), static_cast<int>(g_queue.entries().size()));
-    } else if (ui.view == View::Account) {
+    } else if (ui.view == View::Settings) {
         chooseArt(ui, nullptr, now);
-        _snprintf(left, sizeof(left), tr(Msg::SectionAccount));
+        _snprintf(left, sizeof(left), tr(Msg::SectionSettings));
     } else {
         chooseArt(ui, nullptr, now);
         const float below = ui.proxyPanel ? drawRoute() : drawProbes();
@@ -1416,7 +1435,7 @@ void draw(Ui& ui, DWORD now)
     left[sizeof(left) - 1] = 0;
     if (Log::crashText()[0]) _snprintf(left, sizeof(left), "%s", Log::crashText());
     drawFooter(ui, left);
-    if (ui.view == View::Account) drawAccount(ui);   // above the footer: the keyboard covers the screen
+    if (ui.view == View::Settings) drawSettings(ui);   // above the footer: the keyboard covers the screen
     if (ui.toast[0] && static_cast<long>(ui.toastUntil - now) > 0) {
         // Notice centered above the footer.
         const float w = Gfx::textWidth(Gfx::kBody, ui.toast) + 32;
@@ -1453,6 +1472,7 @@ void __cdecl main()
         // Arrows and triggers repeat while held.
         const unsigned held = readButtons();
         unsigned pressed = held & ~previous;
+        const unsigned firstPress = pressed;   // without the repeats added below
         const unsigned repeating = held & (kUp | kDown | kLeft | kRight | kPageUp | kPageDown);
         if (repeating && (pressed & repeating)) {
             repeatAt = now + 400;
@@ -1495,7 +1515,7 @@ void __cdecl main()
                 }
             }
             pressed = 0;
-        } else if (ui.view == View::Account) {
+        } else if (ui.view == View::Settings) {
             if (ui.accountStep > 0) {
                 // Keyboard: email (1), then password (2).
                 unsigned keys = 0;
@@ -1528,14 +1548,18 @@ void __cdecl main()
                 }
                 if ((pressed & kX) && Session::source() == Session::Source::Console) Session::logout();
                 if (pressed & kY) Settings::setLanguage(Lang::next(Lang::current()));   // stored
-                if (pressed & (kB | kStart)) ui.view = ui.beforeAccount;
+                if (firstPress & (kLeft | kRight))
+                    Settings::setInstallFormat(Settings::installFormat() == Settings::InstallFormat::Xiso
+                                                   ? Settings::InstallFormat::Files
+                                                   : Settings::InstallFormat::Xiso);
+                if (pressed & (kB | kStart)) ui.view = ui.beforeSettings;
             }
             pressed = 0;
         } else if (ui.confirm) {
             if (pressed & kStart) {   // no session: sign in from here
                 ui.confirm = false;
-                ui.beforeAccount = ui.view;
-                ui.view = View::Account;
+                ui.beforeSettings = ui.view;
+                ui.view = View::Settings;
                 pressed = 0;
             }
             if (pressed & kLeft) ui.confirmDrive = cycleDrive(ui.confirmDrive, -1);
@@ -1570,7 +1594,8 @@ void __cdecl main()
             int count = 0;
             const Drives::Game* games = g_drivesReady ? Drives::games(&count) : nullptr;
             moveCursor(ui.installed, pressed, count, kInstalledRows);
-            if ((pressed & kA) && games && ui.installed.selected < count) {
+            // An XISO image is opened from the dashboard, which mounts it.
+            if ((pressed & kA) && games && ui.installed.selected < count && !games[ui.installed.selected].image) {
                 // Open the game: its default.xbe, as the dashboard does.
                 const Drives::Game& g = games[ui.installed.selected];
                 char xbe[160];
@@ -1633,9 +1658,9 @@ void __cdecl main()
             else if (ui.view == View::Installed) ui.view = View::Queue;
             else if (ui.view == View::Queue) ui.view = View::Store;
         }
-        if ((pressed & kStart) && ui.view != View::Account) {
-            ui.beforeAccount = ui.view;
-            ui.view = View::Account;
+        if ((pressed & kStart) && ui.view != View::Settings) {
+            ui.beforeSettings = ui.view;
+            ui.view = View::Settings;
         }
         if (pressed & kX) {
             if (ui.view == View::Network) {
@@ -1668,7 +1693,7 @@ void __cdecl main()
             if (g_queue.add(game, 'E')) saveQueue();   // an unfinished one continues from the saved queue
         }
 #endif
-        WebLogin::setAccepting(ui.view == View::Account && ui.accountStep == 0);
+        WebLogin::setAccepting(ui.view == View::Settings && ui.accountStep == 0);
         adoptArt(ui);
         animateBackground(ui, dt);
         draw(ui, now);

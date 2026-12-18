@@ -1,5 +1,6 @@
 #pragma once
 
+#include "store/SettingsFile.h"
 #include "ui/Lang.h"
 
 // Settings stored in T:\cxs_config.txt.
@@ -23,4 +24,9 @@ void markProxySearched();
 
 // UI language: English until changed, then stored.
 void setLanguage(Lang::Language language);
+
+using InstallFormat = SettingsFile::InstallFormat;
+// Files until changed, then stored.
+InstallFormat installFormat();
+void setInstallFormat(InstallFormat format);
 }

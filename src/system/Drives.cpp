@@ -75,7 +75,20 @@ bool isAppFolder(const char* folder)
     return false;
 }
 
-// Games inside `folder` (each subfolder with a default.xbe). Returns the count.
+bool hasImage(const char* folder)
+{
+    char pattern[160];
+    _snprintf(pattern, sizeof(pattern), "%s\\*.iso", folder);
+    pattern[sizeof(pattern) - 1] = 0;
+    WIN32_FIND_DATAA fd;
+    HANDLE h = FindFirstFileA(pattern, &fd);
+    if (h == INVALID_HANDLE_VALUE)
+        return false;
+    FindClose(h);
+    return true;
+}
+
+// Games inside `folder` (each subfolder with a default.xbe or an XISO image). Returns the count.
 int scanGameFolder(const char* folder, char drive)
 {
     const bool app = isAppFolder(folder);
@@ -91,10 +104,13 @@ int scanGameFolder(const char* folder, char drive)
     {
         if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || fd.cFileName[0] == '.')
             continue;
-        char xbe[160];
-        _snprintf(xbe, sizeof(xbe), "%s\\%s\\default.xbe", folder, fd.cFileName);
+        char game[160], xbe[176];
+        _snprintf(game, sizeof(game), "%s\\%s", folder, fd.cFileName);
+        game[sizeof(game) - 1] = 0;
+        _snprintf(xbe, sizeof(xbe), "%s\\default.xbe", game);
         xbe[sizeof(xbe) - 1] = 0;
-        if (!fileExists(xbe))
+        const bool image = !fileExists(xbe);
+        if (image && !hasImage(game))
             continue;
         ++found;
         if (s_gameCount < Drives::kMaxGames)
@@ -104,6 +120,7 @@ int scanGameFolder(const char* folder, char drive)
             g.name[sizeof(g.name) - 1] = 0;
             g.drive = drive;
             g.app = app;
+            g.image = image;
             _snprintf(g.folder, sizeof(g.folder), "%s", folder);
             g.folder[sizeof(g.folder) - 1] = 0;
         }

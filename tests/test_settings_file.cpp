@@ -15,11 +15,13 @@ static int failures = 0;
 static void parses_a_saved_file()
 {
     const auto values = SettingsFile::parse("proxies=1.2.3.4:80,,5.6.7.8:3128\r\nproxy_enabled=1\r\n"
-                                            "language=pt\r\nproxy_searched=133000000000000000\r\n");
+                                            "language=pt\r\nproxy_searched=133000000000000000\r\n"
+                                            "install_format=xiso\r\n");
     CHECK(values.proxies == (std::vector<std::string>{"1.2.3.4:80", "5.6.7.8:3128"}));
     CHECK(values.proxyOn);
     CHECK(values.language == Lang::Language::Portuguese);
     CHECK(values.lastSearch == 133000000000000000ULL);
+    CHECK(values.installFormat == SettingsFile::InstallFormat::Xiso);
 }
 
 static void formats_the_file()
@@ -29,8 +31,9 @@ static void formats_the_file()
     values.proxyOn = true;
     values.language = Lang::Language::Spanish;
     values.lastSearch = 42;
-    CHECK(SettingsFile::format(values) ==
-          "proxies=1.2.3.4:80,5.6.7.8:3128\r\nproxy_enabled=1\r\nlanguage=es\r\nproxy_searched=42\r\n");
+    values.installFormat = SettingsFile::InstallFormat::Files;
+    CHECK(SettingsFile::format(values) == "proxies=1.2.3.4:80,5.6.7.8:3128\r\nproxy_enabled=1\r\nlanguage=es\r\n"
+                                          "proxy_searched=42\r\ninstall_format=files\r\n");
 }
 
 static void leaves_absent_values_unset()
@@ -45,11 +48,12 @@ static void leaves_unreadable_values_unset()
         const auto values = SettingsFile::parse(std::string("proxy_searched=") + searched);
         CHECK(!values.lastSearch.has_value());
     }
-    const auto values = SettingsFile::parse("language=xx\nproxies=\n");
+    const auto values = SettingsFile::parse("language=xx\nproxies=\ninstall_format=iso\n");
     CHECK(values.proxies.empty());
     CHECK(!values.proxyOn);
     CHECK(!values.language.has_value());
     CHECK(!values.lastSearch.has_value());
+    CHECK(!values.installFormat.has_value());
 }
 
 int main()

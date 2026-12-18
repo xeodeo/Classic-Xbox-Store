@@ -22,6 +22,7 @@ char s_proxies[Settings::kMaxProxies][32];
 int s_proxyCount;
 bool s_proxyOn;
 std::optional<unsigned long long> s_lastSearch;   // FILETIME
+std::optional<Settings::InstallFormat> s_installFormat;
 
 unsigned long long nowFileTime()
 {
@@ -37,6 +38,7 @@ void save()
     values.proxyOn = s_proxyOn;
     values.language = Lang::current();
     values.lastSearch = s_lastSearch;
+    values.installFormat = s_installFormat;
     const std::string text = SettingsFile::format(values);
     Files::writeDurable(kPath, text.data(), text.size());
 }
@@ -64,6 +66,7 @@ void load()
     setProxyList(list.data(), static_cast<int>(list.size()));
     s_proxyOn = values.proxyOn;
     s_lastSearch = values.lastSearch;
+    s_installFormat = values.installFormat;
     // Without a stored language the default, English, stays.
     if (values.language) Lang::set(*values.language);
     Log::write("settings: %d proxies (%s)", proxyCount(), proxyOn() ? "on" : "off");
@@ -100,6 +103,18 @@ void setProxyOn(bool on)
 void setLanguage(Lang::Language language)
 {
     Lang::set(language);
+    save();
+}
+
+InstallFormat installFormat()
+{
+    // Without a stored choice games are installed as files, which the store can open.
+    return s_installFormat.value_or(InstallFormat::Files);
+}
+
+void setInstallFormat(InstallFormat format)
+{
+    s_installFormat = format;
     save();
 }
 

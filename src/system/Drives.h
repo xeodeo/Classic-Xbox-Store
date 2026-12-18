@@ -14,7 +14,7 @@ struct Drive
 struct GameFolder
 {
     char path[64];                  // "F:\Games"
-    int count;                      // games (subfolders with default.xbe)
+    int count;                      // games (subfolders with default.xbe or an XISO image)
 };
 
 struct Game
@@ -22,6 +22,7 @@ struct Game
     char name[48];
     char drive;
     bool app;                       // in an applications folder (Apps...)
+    bool image;                     // an XISO image, no default.xbe: the dashboard opens it
     char folder[64];                // containing folder: "F:\Games"
 };
 

@@ -117,7 +117,7 @@ std::string form(const char* notice)
 
 std::string closed()
 {
-    return paragraph(tr(Msg::WebOpenAccountScreen));
+    return paragraph(tr(Msg::WebOpenSettingsScreen));
 }
 
 std::string login(const std::string& body)

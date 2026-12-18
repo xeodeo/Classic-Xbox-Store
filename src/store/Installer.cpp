@@ -7,6 +7,7 @@
 #include "store/SegmentSchedule.h"
 #include "store/Session.h"
 #include "store/Settings.h"
+#include "store/Xiso.h"
 #include "system/Files.h"
 #include "system/Log.h"
 
@@ -504,6 +505,9 @@ const unsigned kResumeMagic = 0x32535843;   // "CXS2"
 const long long kCheckpointEvery = 128LL * 1024 * 1024;
 const int kWindow = 32768;
 
+// What is left once the checkpoint was written.
+enum class Stage : int { Downloading = 0, CopyingFiles = 1, WritingImage = 2 };
+
 struct ResumeState
 {
     unsigned magic;
@@ -520,7 +524,7 @@ struct ResumeState
     long long position;          // ISO bytes produced
     long long gameOffset;
     long long written;           // partition bytes in the parts
-    int stage;                   // 0 downloading, 1 already downloaded: only the file copy is left
+    Stage stage;
     unsigned char window[kWindow];
 };
 
@@ -549,7 +553,8 @@ bool loadResume(DownloadQueue::EntryId id, ResumeState& out)
     std::vector<unsigned char> bytes;
     if (!Files::readAll(resumePath(id).text, bytes) || bytes.size() != sizeof(ResumeState)) return false;
     memcpy(&out, bytes.data(), sizeof(ResumeState));
-    return out.magic == kResumeMagic;
+    return out.magic == kResumeMagic &&
+           (out.stage == Stage::Downloading || out.stage == Stage::CopyingFiles || out.stage == Stage::WritingImage);
 }
 
 void deleteResume()
@@ -1086,7 +1091,7 @@ bool download(const std::string& url, Download& d, const ResumeState* resume)
 }
 
 // Valid FATX name: at most 42 characters and no unusual symbols.
-std::string folderName(const std::string& title)
+std::string folderName(const std::string& title, size_t maxLength = 40)
 {
     std::string out;
     for (unsigned char c : title) {
@@ -1094,7 +1099,7 @@ std::string folderName(const std::string& title)
         if (isalnum(c) || c == ' ' || strchr("!#$%&'()-.@[]^_`{}~", c)) out += static_cast<char>(c);
     }
     while (!out.empty() && (out.back() == ' ' || out.back() == '.')) out.pop_back();
-    if (out.size() > 40) out.resize(40);
+    if (out.size() > maxLength) out.resize(maxLength);
     while (!out.empty() && (out.back() == ' ' || out.back() == '.')) out.pop_back();
     return out.empty() ? "Game" : out;
 }
@@ -1118,6 +1123,83 @@ void removeInstalled(const char* folder, const std::vector<FileEntry>& files)
     for (size_t i = files.size(); i-- > 0;)
         if (files[i].directory) RemoveDirectoryA((std::string(folder) + "\\" + files[i].path).c_str());
     RemoveDirectoryA(folder);
+}
+
+// Image name without ".iso": room is left for ".2.iso" in the 42 characters FATX allows.
+std::string imageStem(const std::string& title)
+{
+    return folderName(title, 42 - 6);
+}
+
+std::string imagePart(const char* folder, const std::string& stem, Xiso::PartIndex index, Xiso::PartCount count)
+{
+    return std::string(folder) + "\\" + Xiso::partName(stem, index, count);
+}
+
+// Deletes an image (every part it may have) and its folder.
+void removeImage(const char* folder, const std::string& stem)
+{
+    for (uint32_t i = 0; i < Xiso::kMaxParts.value; ++i)
+        DeleteFileA(imagePart(folder, stem, Xiso::PartIndex{i}, Xiso::kMaxParts).c_str());
+    DeleteFileA(imagePart(folder, stem, Xiso::PartIndex{0}, Xiso::PartCount{1}).c_str());
+    RemoveDirectoryA(folder);
+}
+
+Xiso::Reader partsReader(Parts& parts)
+{
+    return [&parts](long long offset, unsigned char* out, size_t length) {
+        return parts.read(offset, out, static_cast<int>(length));
+    };
+}
+
+// Writes the image from the start: a resumed one is written again.
+bool writeImage(Parts& parts, const Xiso::Layout& layout, const char* folder, const std::string& stem)
+{
+    setPhase(Installer::Phase::Installing, tr(Msg::WritingImage));
+    const long long total = static_cast<long long>(Xiso::bytes(layout.total));
+    setCounters(0, total, 0);
+    const Xiso::PartCount count = Xiso::partCount(layout.total);
+    const uint32_t kChunk = 512;   // sectors: 1 MB
+    std::vector<unsigned char> buffer(Xiso::bytes(Xiso::SectorCount{kChunk}));
+    const Xiso::Reader read = partsReader(parts);
+    for (uint32_t part = 0; part < count.value; ++part) {
+        const std::string path = imagePart(folder, stem, Xiso::PartIndex{part}, count);
+        const char* name = path.c_str() + strlen(folder) + 1;
+        HANDLE out = CreateFileA(path.c_str(), GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+        if (out == INVALID_HANDLE_VALUE) {
+            char text[160];
+            _snprintf(text, sizeof(text), tr(Msg::CannotCreate), name);
+            fail(text);
+            return false;
+        }
+        const uint32_t first = part * Xiso::kPartSectors.value;
+        const uint32_t end = std::min(layout.total.value - first, Xiso::kPartSectors.value) + first;
+        bool ok = true;
+        for (uint32_t sector = first; sector < end && ok; sector += kChunk) {
+            if (s_cancel || s_pause) {
+                ok = false;
+                break;
+            }
+            const Xiso::SectorCount n{std::min(kChunk, end - sector)};
+            DWORD written = 0;
+            const DWORD length = static_cast<DWORD>(Xiso::bytes(n));
+            ok = Xiso::fill(layout, read, Xiso::SectorIndex{sector}, n, buffer.data()) &&
+                 WriteFile(out, buffer.data(), length, &written, NULL) && written == length;
+            setCounters(static_cast<long long>(Xiso::bytes(Xiso::SectorCount{sector + n.value})), total, 0);
+        }
+        if (ok) ok = FlushFileBuffers(out) != 0;
+        CloseHandle(out);
+        if (!ok) {
+            if (!s_cancel && !s_pause) {
+                char text[160];
+                _snprintf(text, sizeof(text), tr(Msg::CopyFailed), name);
+                fail(text);
+            }
+            return false;
+        }
+    }
+    Log::write("install: image of %u sectors in %u part(s)", layout.total.value, count.value);
+    return true;
 }
 
 bool isRootXbe(const FileEntry& f)
@@ -1229,7 +1311,7 @@ void run()
     const Path temp = tempFolder(s_drive, s_id);
     // The final folder is chosen when copying starts: paused entries with the same
     // title must not share one.
-    _snprintf(s_folder, sizeof(s_folder), "%s", s_resume && s_resume->stage == 1 ? s_resume->folder : "");
+    _snprintf(s_folder, sizeof(s_folder), "%s", s_resume && s_resume->stage != Stage::Downloading ? s_resume->folder : "");
 
     Parts parts(temp.text);
     if (s_resume ? !parts.openExisting(s_resume->written) : !parts.create()) {
@@ -1244,7 +1326,7 @@ void run()
     d.parts = &parts;
     const std::string url = autotest ? "http://10.0.2.2:8000/" + Catalog::urlEncode(s_game.file)
                                      : Catalog::downloadUrl(s_game);
-    const bool alreadyDownloaded = s_resume && s_resume->stage == 1;
+    const bool alreadyDownloaded = s_resume && s_resume->stage != Stage::Downloading;
     if (alreadyDownloaded) Log::write("install: already downloaded; continuing the file copy");
     const bool ok = alreadyDownloaded || download(url, d, s_resume);
     if (s_cancel) {
@@ -1296,15 +1378,40 @@ void run()
         }
     }
 
+    // The format is chosen when copying starts; a resumed copy keeps its own.
+    Stage stage = alreadyDownloaded ? s_resume->stage
+                  : Settings::installFormat() == Settings::InstallFormat::Xiso ? Stage::WritingImage
+                                                                              : Stage::CopyingFiles;
+    std::optional<Xiso::Layout> layout;
+    if (stage == Stage::WritingImage) {
+        auto built = Xiso::rebuild(partsReader(parts));
+        if (const Xiso::Error* e = std::get_if<Xiso::Error>(&built)) {
+            // The file tree was readable, so the game is still installed, as files.
+            Log::write("install: no image (%s at sector %u); installing files", Xiso::name(e->kind), e->sector.value);
+            if (alreadyDownloaded) removeImage(s_folder, imageStem(s_game.title));
+            stage = Stage::CopyingFiles;
+        } else {
+            layout = std::move(std::get<Xiso::Layout>(built));
+            // A resumed image is written again from the start: its old parts must not count as used space.
+            if (alreadyDownloaded) removeImage(s_folder, imageStem(s_game.title));
+        }
+    }
+
     long long gameBytes = 0;
     for (const FileEntry& f : d.files)
         if (!f.directory) gameBytes += f.size;
+    if (layout) gameBytes = static_cast<long long>(Xiso::bytes(layout->total));
     if (freeBytes(s_drive) < gameBytes + 64LL * 1024 * 1024) {
         char gb[24], text[160];
         formatGb(gameBytes, gb, sizeof(gb));
         _snprintf(text, sizeof(text), tr(Msg::NotEnoughSpaceToInstall), s_drive, gb);
-        parts.removeAll();
-        deleteResume();
+        // A finished download is kept: Try again continues once space is freed.
+        if (alreadyDownloaded) {
+            parts.close();
+        } else {
+            parts.removeAll();
+            deleteResume();
+        }
         fail(text);
         return;
     }
@@ -1336,19 +1443,21 @@ void run()
         st->drive = s_drive;
         _snprintf(st->folder, sizeof(st->folder) - 1, "%s", folder);
         st->written = parts.flushed();
-        st->stage = 1;
+        st->stage = stage;
         parts.sync();
         Files::writeDurable(resumePath(s_id).text, st, sizeof(*st));
         delete st;
     }
 
     CreateDirectoryA(folder, NULL);
-    const bool installed = extract(parts, d.files, folder);
+    const std::string stem = imageStem(s_game.title);
+    const bool installed = layout ? writeImage(parts, *layout, folder, stem) : extract(parts, d.files, folder);
     if (!installed) {
         if (s_cancel) {
             // Cancelling during the copy: nothing is left half done.
             Log::write("install: cancelled while copying; deleting partial folder %s", folder);
-            removeInstalled(folder, d.files);
+            if (layout) removeImage(folder, stem);
+            else removeInstalled(folder, d.files);
             parts.removeAll();
             deleteResume();
             setPhase(Installer::Phase::Cancelled, tr(Msg::CancelledDeleted));
@@ -1413,7 +1522,11 @@ void discardFiles(DownloadQueue::EntryId id, char drive)
 {
     Parts parts(tempFolder(drive, id).text);
     ResumeState* st = new ResumeState;
-    if (loadResume(id, *st) && st->stage == 1 && parts.openExisting(st->written)) {
+    const bool saved = loadResume(id, *st);
+    if (saved && st->stage == Stage::WritingImage) {
+        Log::write("install: deleting partly written image in %s", st->folder);
+        removeImage(st->folder, imageStem(st->title));
+    } else if (saved && st->stage == Stage::CopyingFiles && parts.openExisting(st->written)) {
         // Stopped while copying: the files already copied are deleted too.
         std::vector<FileEntry> files;
         long long end = 0;
