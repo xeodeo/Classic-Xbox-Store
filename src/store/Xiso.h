@@ -71,7 +71,9 @@ struct PartCount
     uint32_t value;
 };
 
-constexpr SectorCount kPartSectors{0xFFFFF800u / 2048};
+// dvd2xbox's slice size (4 GiB - 2 MiB): FATX rounds a file up to whole
+// clusters, and the allocation must stay below 4 GiB for clusters up to 2 MiB.
+constexpr SectorCount kPartSectors{0xFFE00000u / 2048};
 constexpr PartCount kMaxParts{3};   // a whole DVD-9 game partition
 
 PartCount partCount(SectorCount total);

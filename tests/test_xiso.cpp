@@ -238,12 +238,13 @@ static void names_split_parts()
     const Xiso::PartCount one = Xiso::partCount(Xiso::SectorCount{100});
     CHECK(one.value == 1);
     CHECK(Xiso::partName("Halo", Xiso::PartIndex{0}, one) == "Halo.iso");
-    // 0xFFFFF800 bytes fit in one part; one more sector needs a second.
-    CHECK(Xiso::partCount(Xiso::SectorCount{0xFFFFF800u / 2048}).value == 1);
-    const Xiso::PartCount two = Xiso::partCount(Xiso::SectorCount{0xFFFFF800u / 2048 + 1});
+    // Whole clusters up to 2 MiB still leave the allocation below 4 GiB.
+    CHECK(Xiso::bytes(Xiso::kPartSectors) % (2ULL << 20) == 0);
+    CHECK(Xiso::bytes(Xiso::kPartSectors) < (1ULL << 32));
+    CHECK(Xiso::partCount(Xiso::kPartSectors).value == 1);
+    const Xiso::PartCount two = Xiso::partCount(Xiso::SectorCount{Xiso::kPartSectors.value + 1});
     CHECK(two.value == 2);
     CHECK(Xiso::partName("Halo", Xiso::PartIndex{1}, two) == "Halo.2.iso");
-    CHECK(Xiso::kPartSectors.value == 0xFFFFF800u / 2048);
 }
 
 int main()
