@@ -64,11 +64,11 @@ void logStackWords(DWORD esp)
         ++found;
         length += _snprintf(line + length, sizeof(line) - length, " %08lx", value + 0x3F0000);
         if (length > 200) {
-            Log::write("pila (direcciones del .map):%s", line);
+            Log::write("stack (.map addresses):%s", line);
             length = 0;
         }
     }
-    if (length > 0) Log::write("pila (direcciones del .map):%s", line);
+    if (length > 0) Log::write("stack (.map addresses):%s", line);
 }
 
 [[noreturn]] void park()
@@ -84,13 +84,13 @@ LONG WINAPI unhandledFilter(EXCEPTION_POINTERS* info)
     const EXCEPTION_RECORD* record = info ? info->ExceptionRecord : nullptr;
     const CONTEXT* context = info ? info->ContextRecord : nullptr;
     const DWORD mapAddress = record ? reinterpret_cast<DWORD>(record->ExceptionAddress) + 0x3F0000 : 0;
-    _snprintf(s_crashText, sizeof(s_crashText), "Fallo %08lx en el hilo %s (mapa %08lx)",
-              record ? record->ExceptionCode : 0, thread == s_mainThreadId ? "principal" : "de trabajo", mapAddress);
-    Log::write("FALLO: excepcion %08lx en %p, hilo %s %lu (direccion en el .map %08lx)",
+    _snprintf(s_crashText, sizeof(s_crashText), "Exception %08lx in the %s thread (map %08lx)",
+              record ? record->ExceptionCode : 0, thread == s_mainThreadId ? "main" : "worker", mapAddress);
+    Log::write("FAILURE: exception %08lx at %p, %s thread %lu (.map address %08lx)",
                record ? record->ExceptionCode : 0, record ? record->ExceptionAddress : nullptr,
-               thread == s_mainThreadId ? "principal" : "de trabajo", thread, mapAddress);
+               thread == s_mainThreadId ? "main" : "worker", thread, mapAddress);
     if (record && record->ExceptionCode == EXCEPTION_ACCESS_VIOLATION && record->NumberParameters >= 2)
-        Log::write("acceso invalido: %s %08lx", record->ExceptionInformation[0] ? "escritura en" : "lectura de",
+        Log::write("access violation: %s %08lx", record->ExceptionInformation[0] ? "write to" : "read from",
                    static_cast<DWORD>(record->ExceptionInformation[1]));
     if (context) {
         Log::write("eax=%08lx ebx=%08lx ecx=%08lx edx=%08lx esi=%08lx edi=%08lx eip=%08lx esp=%08lx ebp=%08lx",
@@ -103,20 +103,20 @@ LONG WINAPI unhandledFilter(EXCEPTION_POINTERS* info)
 
 [[noreturn]] void terminateHandler()
 {
-    const char* what = "desconocida";
+    const char* what = "unknown";
     try {
         const std::exception_ptr current = std::current_exception();
         if (current) std::rethrow_exception(current);
-        what = "std::terminate sin excepcion";
+        what = "std::terminate without an exception";
     } catch (const std::exception& e) {
-        _snprintf(s_crashText, sizeof(s_crashText), "Excepcion: %s", e.what());
-        Log::write("FALLO: excepcion C++ sin capturar: %s", e.what());
+        _snprintf(s_crashText, sizeof(s_crashText), "Exception: %s", e.what());
+        Log::write("FAILURE: uncaught C++ exception: %s", e.what());
         park();
     } catch (...) {
-        what = "excepcion que no es std";
+        what = "exception not derived from std::exception";
     }
-    _snprintf(s_crashText, sizeof(s_crashText), "Excepcion: %s", what);
-    Log::write("FALLO: excepcion C++ sin capturar: %s", what);
+    _snprintf(s_crashText, sizeof(s_crashText), "Exception: %s", what);
+    Log::write("FAILURE: uncaught C++ exception: %s", what);
     park();
 }
 } // namespace
@@ -149,7 +149,7 @@ void installCrashHandler()
     s_mainThreadId = GetCurrentThreadId();
     SetUnhandledExceptionFilter(unhandledFilter);
     std::set_terminate(terminateHandler);
-    Log::write("--- Classic Xbox Store arranca ---");
+    Log::write("--- Classic Xbox Store starting ---");
 }
 
 int recent(char lines[][128], int maxLines)

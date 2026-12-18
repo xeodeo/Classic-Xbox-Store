@@ -121,7 +121,7 @@ DWORD WINAPI loginThread(void*)
     body.assign(body.size(), '\0');
     if (!ok) {
         // Con datos que no valen, archive.org responde 401.
-        Log::write("sesion: no se pudo iniciar (HTTP %d, %s)", response.status, error);
+        Log::write("session: sign-in failed (HTTP %d, %s)", response.status, error);
         setLogin(Session::Login::Failed, response.status == 401 ? tr(Msg::LoginWrongCredentials)
                                                                  : tr(Msg::LoginCannotConnect));
         return 0;
@@ -130,7 +130,7 @@ DWORD WINAPI loginThread(void*)
     free(data);
     const std::string cookies = cookiesFrom(reply);
     if (reply.find("\"success\":true") == std::string::npos || cookies.find("logged-in-sig=") == std::string::npos) {
-        Log::write("sesion: respuesta sin cookies");
+        Log::write("session: response has no cookies");
         setLogin(Session::Login::Failed, tr(Msg::LoginNoSession));
         return 0;
     }
@@ -149,7 +149,7 @@ DWORD WINAPI loginThread(void*)
         return 0;
     }
     load();
-    Log::write("sesion: iniciada como %s", s_user.c_str());
+    Log::write("session: signed in as %s", s_user.c_str());
     char message[160];
     _snprintf(message, sizeof(message), tr(Msg::LoginDone), s_user.c_str());
     setLogin(Session::Login::Ok, message);
@@ -225,7 +225,7 @@ void logout()
 {
     DeleteFileA(kConsolePath);
     load();
-    Log::write("sesion: cerrada en la consola");
+    Log::write("session: signed out on the console");
     setLogin(Login::Idle, "");
 }
 } // namespace Session

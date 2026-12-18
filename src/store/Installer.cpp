@@ -54,7 +54,7 @@ void setCounters(long long done, long long total, float speed)
 
 void fail(const char* text)
 {
-    Log::write("instalar: FALLO: %s", text);
+    Log::write("install: FAILED: %s", text);
     setPhase(Installer::Phase::Failed, text);
 }
 
@@ -591,7 +591,7 @@ bool iso(Download& d, const unsigned char* data, int length)
         }
         if (r == Parse::Ok) {
             d.needed = end;
-            Log::write("instalar: arbol leido: %d entradas, hace falta hasta %I64d de la particion",
+            Log::write("install: file tree read: %d entries, partition needed up to %I64d",
                        static_cast<int>(d.files.size()), d.needed);
             // Ahora ya se sabe cuanto falta: lo que queda por bajar + el juego instalado.
             long long gameBytes = 0;
@@ -634,8 +634,8 @@ void report(Download& d)
         // Medidas al registro cada 10 s: en la consola se mira por FTP.
         d.logTick = now;
         const DWORD elapsed = now - d.startTick > 0 ? now - d.startTick : 1;
-        Log::write("medidas: red %.2f MB/s, bajado %I64d MB, ZIP usado %I64d MB, ISO %I64d MB, guardado %I64d MB "
-                   "(en disco %I64d MB); zlib %lu%%, disco %lu%%, esperando red %lu%%",
+        Log::write("stats: network %.2f MB/s, fetched %I64d MB, ZIP used %I64d MB, ISO %I64d MB, saved %I64d MB "
+                   "(on disk %I64d MB); zlib %lu%%, disk %lu%%, waiting for network %lu%%",
                    d.speed / 1048576.0, fetched >> 20, d.consumed >> 20, d.position >> 20, d.parts->written() >> 20,
                    d.parts->flushed() >> 20, d.inflateMs * 100 / elapsed, d.writeMs * 100 / elapsed,
                    d.waitMs * 100 / elapsed);
@@ -713,7 +713,7 @@ void checkpoint(Download& d)
     st->written = d.parts->flushed();
     for (int i = 0; i < kWindow; ++i) st->window[i] = d.ring[(d.position - kWindow + i) % kWindow];
     if (Files::writeDurable(kResumePath, st, sizeof(*st)))
-        Log::write("instalar: punto de control: ZIP %I64d, ISO %I64d MB, guardado %I64d MB", d.consumed,
+        Log::write("install: checkpoint: ZIP %I64d, ISO %I64d MB, saved %I64d MB", d.consumed,
                    d.position >> 20, st->written >> 20);
     delete st;
 }
@@ -774,7 +774,7 @@ bool readZipHeader(const std::string& url, Download& d, char* error, int errorSi
     }
     d.dataUrl = response.finalUrl;
     bool ok = false;
-    Log::write("instalar: cabecera del ZIP: %d bytes, HTTP %d, %s", length, response.status, response.finalUrl);
+    Log::write("install: ZIP header: %d bytes, HTTP %d, %s", length, response.status, response.finalUrl);
     if (length >= 30 && u32(data) == 0x04034B50) {
         const unsigned flags = u16(data + 6), method = u16(data + 8);
         const unsigned nameLength = u16(data + 26), extraLength = u16(data + 28);
@@ -796,7 +796,7 @@ bool readZipHeader(const std::string& url, Download& d, char* error, int errorSi
         _snprintf(error, errorSize, tr(Msg::NotAZip));
     }
     free(data);
-    Log::write("instalar: datos desde %I64d, %s, ISO de %I64d bytes", d.dataStart, d.stored ? "sin comprimir" : "deflate",
+    Log::write("install: data offset %I64d, %s, ISO of %I64d bytes", d.dataStart, d.stored ? "stored" : "deflate",
                d.isoSize);
     return ok;
 }
@@ -879,14 +879,14 @@ DWORD WINAPI fetchWorker(void* param)
             if (client.fetch(f.url.c_str(), f.headers.c_str(), start, length, buffer, error, sizeof(error))) break;
             if (proxy >= 0) {
                 // El proxy fallo: esta conexion sigue directa (no se arriesga con otro).
-                Log::write("instalar: trozo %I64d por el proxy %s: %s; la conexion %d sigue directa", segment,
+                Log::write("install: segment %I64d through proxy %s: %s; connection %d continues without proxy", segment,
                            f.proxies[proxy].c_str(), error, index);
                 proxy = -1;
                 client.setProxy("");
                 continue;
             }
             ++attempt;
-            Log::write("instalar: trozo %I64d, intento %d: %s", segment, attempt, error);
+            Log::write("install: segment %I64d, attempt %d: %s", segment, attempt, error);
             if (attempt == 10) {
                 ok = false;
                 break;
@@ -937,7 +937,7 @@ bool download(const std::string& url, Download& d, const ResumeState* resume)
         d.gameOffset = resume->gameOffset;
         d.lastCheckpoint = d.position;
         for (int i = 0; i < kWindow; ++i) d.ring[(d.position - kWindow + i) % kWindow] = resume->window[i];
-        Log::write("instalar: sigo desde ZIP %I64d (bits %d), ISO %I64d MB, guardado %I64d MB", d.consumed, resume->bits,
+        Log::write("install: resuming at ZIP %I64d (bits %d), ISO %I64d MB, saved %I64d MB", d.consumed, resume->bits,
                    d.position >> 20, resume->written >> 20);
     }
     d.out = static_cast<unsigned char*>(malloc(kInflateChunk));
@@ -958,7 +958,7 @@ bool download(const std::string& url, Download& d, const ResumeState* resume)
     f->ahead = freeMB - 12 - 8;   // 8 MB: bufer del disco, zlib y conexiones
     if (f->ahead > kMaxAhead) f->ahead = kMaxAhead;
     if (f->ahead < kWorkers) f->ahead = kWorkers;
-    Log::write("instalar: %d conexiones, trozos de %d KB, %d por delante (memoria libre %d MB), hasta el byte %I64d",
+    Log::write("install: %d connections, %d KB segments, %d ahead (%d MB free memory), up to byte %I64d",
                kWorkers, kSegment / 1024, f->ahead, freeMB, f->end);
     // Los proxies se eligen en la vista Red (Y busca, Back activa); aqui solo se usan.
     if (Settings::proxyOn())
@@ -1033,8 +1033,8 @@ bool download(const std::string& url, Download& d, const ResumeState* resume)
     for (int i = 0; i < kMaxAhead; ++i) free(f->data[i]);
     d.fetchedKB = nullptr;
     delete f;
-    Log::write("instalar: descarga terminada: ZIP %I64d, ISO %I64d, guardado %I64d%s%s", d.consumed, d.position,
-               d.parts->written(), d.enough ? ", basta" : "", d.streamEnd ? ", fin del ZIP" : "");
+    Log::write("install: download finished: ZIP %I64d, ISO %I64d, saved %I64d%s%s", d.consumed, d.position,
+               d.parts->written(), d.enough ? ", enough" : "", d.streamEnd ? ", end of ZIP" : "");
 
     if (!d.stored) inflateEnd(&d.zs);
     free(d.out);
@@ -1149,7 +1149,7 @@ bool extract(Parts& parts, std::vector<FileEntry> files, const char* folder)
             return false;
         }
     }
-    if (skipped) Log::write("instalar: %d archivos ya estaban copiados", skipped);
+    if (skipped) Log::write("install: %d files were already copied", skipped);
 
     // Comprobacion final: cada archivo con el tamaño que dice el disco original.
     setPhase(Installer::Phase::Installing, tr(Msg::CheckingFiles));
@@ -1158,7 +1158,7 @@ bool extract(Parts& parts, std::vector<FileEntry> files, const char* folder)
         if (f.directory) continue;
         const std::string path = std::string(folder) + "\\" + f.path;
         if (fileSize(path.c_str()) != static_cast<long long>(f.size)) {
-            if (bad < 5) Log::write("instalar: %s no cuadra (%I64d en vez de %u)", f.path.c_str(), fileSize(path.c_str()),
+            if (bad < 5) Log::write("install: %s size mismatch (%I64d instead of %u)", f.path.c_str(), fileSize(path.c_str()),
                                     f.size);
             ++bad;
         }
@@ -1169,7 +1169,7 @@ bool extract(Parts& parts, std::vector<FileEntry> files, const char* folder)
         fail(text);
         return false;
     }
-    Log::write("instalar: %d archivos comprobados", static_cast<int>(files.size()));
+    Log::write("install: %d files checked", static_cast<int>(files.size()));
     return true;
 }
 
@@ -1217,14 +1217,14 @@ void run()
     const std::string url = autotest ? "http://10.0.2.2:8000/" + Catalog::urlEncode(s_game.file)
                                      : Catalog::downloadUrl(s_game);
     const bool alreadyDownloaded = s_resume && s_resume->stage == 1;
-    if (alreadyDownloaded) Log::write("instalar: ya estaba descargado; sigo copiando los archivos");
+    if (alreadyDownloaded) Log::write("install: already downloaded; continuing the file copy");
     const bool ok = alreadyDownloaded || download(url, d, s_resume);
     if (s_cancel) {
-        Log::write("instalar: cancelado durante la descarga; borrando los trozos");
+        Log::write("install: cancelled during download; deleting part files");
         parts.removeAll();
         deleteResume();
         setPhase(Installer::Phase::Cancelled, tr(Msg::Cancelled));
-        Log::write("instalar: cancelado, limpio");
+        Log::write("install: cancelled, cleaned up");
         return;
     }
     if (!ok) {   // download() ya dejo el motivo
@@ -1235,7 +1235,7 @@ void run()
             char message[200];
             _snprintf(message, sizeof(message), tr(Msg::DownloadKept), text.text);
             setPhase(Installer::Phase::Failed, message);
-            Log::write("instalar: se guarda lo descargado para seguir otro dia");
+            Log::write("install: keeping the download to resume later");
         } else {
             parts.removeAll();
             deleteResume();
@@ -1294,7 +1294,7 @@ void run()
     if (!installed) {
         if (s_cancel) {
             // Cancelar a mitad de copiar: no queda nada a medias.
-            Log::write("instalar: cancelado copiando; borro la carpeta a medias %s", folder);
+            Log::write("install: cancelled while copying; deleting partial folder %s", folder);
             removeInstalled(folder, d.files);
             parts.removeAll();
             deleteResume();
@@ -1308,7 +1308,7 @@ void run()
     deleteResume();
     char text[160];
     _snprintf(text, sizeof(text), tr(Msg::InstalledIn), folder);
-    Log::write("instalar: %s", text);
+    Log::write("install: %s", text);
     setPhase(Installer::Phase::Done, text);
 }
 
@@ -1366,7 +1366,7 @@ namespace Installer
 bool start(const Catalog::Game& game, char drive)
 {
     if (InterlockedCompareExchange(&s_busy, 1, 0) != 0) return false;
-    Log::write("instalar: %s en %c:", game.file.c_str(), drive);
+    Log::write("install: %s on %c:", game.file.c_str(), drive);
     discardResumeFiles();   // una descarga nueva sustituye a la que quedo a medias
     return launch(game, drive);
 }
@@ -1408,20 +1408,20 @@ bool resume()
     std::string base = game.file.size() > 4 ? game.file.substr(0, game.file.size() - 4) : game.file;
     game.art = ArtIndex::find(base.c_str());
     s_resume = st;
-    Log::write("instalar: sigo con %s en %c:", game.file.c_str(), st->drive);
+    Log::write("install: resuming %s on %c:", game.file.c_str(), st->drive);
     return launch(game, st->drive);
 }
 
 void discardPending()
 {
     if (s_busy) return;
-    Log::write("instalar: descarto la descarga a medias");
+    Log::write("install: discarding the unfinished download");
     discardResumeFiles();
 }
 
 void cancel()
 {
-    Log::write("instalar: el usuario cancela");
+    Log::write("install: cancelled by the user");
     InterlockedExchange(&s_cancel, 1);
 }
 
@@ -1443,7 +1443,7 @@ void cleanupLeftovers()
         char folder[32];
         _snprintf(folder, sizeof(folder), "%c:\\Games\\_cxs_tmp", drive);
         if (!Files::exists(folder)) continue;
-        Log::write("instalar: borrando trozos que quedaron en %s", folder);
+        Log::write("install: deleting leftover part files in %s", folder);
         Parts(folder).removeAll();
     }
 }

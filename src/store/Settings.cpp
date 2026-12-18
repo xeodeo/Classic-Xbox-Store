@@ -66,7 +66,7 @@ void load()
     s_lastSearch = values.lastSearch;
     // Without a stored language the default, English, stays.
     if (values.language) Lang::set(*values.language);
-    Log::write("ajustes: %d proxies (%s)", proxyCount(), proxyOn() ? "activos" : "apagados");
+    Log::write("settings: %d proxies (%s)", proxyCount(), proxyOn() ? "on" : "off");
 }
 
 int proxyCount()

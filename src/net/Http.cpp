@@ -247,7 +247,7 @@ intptr_t connectThroughProxy(const Url& url, const char* proxyHost, int proxyPor
     reply[got] = 0;
     const char* space = strchr(reply, ' ');
     if (space && strncmp(space + 1, "200", 3) == 0) return s;
-    Log::write("http: el proxy %s:%d no abrio el tunel a %s (%.40s)", proxyHost, proxyPort, url.host, reply);
+    Log::write("http: proxy %s:%d did not open a tunnel to %s (%.40s)", proxyHost, proxyPort, url.host, reply);
     Network::tcpClose(s);
     return Network::kInvalidSocket;
 }
@@ -262,7 +262,7 @@ bool open(Connection& c, const Url& url, char* error, int errorSize, const char*
         c.socket = connectThroughProxy(url, proxyHost, proxyPort);
         if (c.socket != Network::kInvalidSocket) {
             if (viaProxy) *viaProxy = true;
-            Log::write("http: tunel a %s por el proxy %s:%d en %lu ms", url.host, proxyHost, proxyPort,
+            Log::write("http: tunnel to %s through proxy %s:%d in %lu ms", url.host, proxyHost, proxyPort,
                        GetTickCount() - start);
             goto connected;
         }
@@ -281,10 +281,10 @@ bool open(Connection& c, const Url& url, char* error, int errorSize, const char*
     if (c.socket == Network::kInvalidSocket)
     {
         _snprintf(error, errorSize, tr(Msg::HostNotResponding), url.host, Network::lastError());
-        Log::write("http: %s (%s) no conecta: %d", url.host, ip, Network::lastError());
+        Log::write("http: %s (%s) connect failed: %d", url.host, ip, Network::lastError());
         return false;
     }
-    Log::write("http: conectado a %s (%s:%d) en %lu ms", url.host, ip, url.port, GetTickCount() - start);
+    Log::write("http: connected to %s (%s:%d) in %lu ms", url.host, ip, url.port, GetTickCount() - start);
     }
 connected:
     if (!url.secure)
@@ -316,7 +316,7 @@ connected:
         Log::write("http: %s", error);
         return false;
     }
-    Log::write("http: cifrado listo con %s en %lu ms (%s)", url.host, GetTickCount() - start,
+    Log::write("http: TLS ready with %s in %lu ms (%s)", url.host, GetTickCount() - start,
                mbedtls_ssl_get_ciphersuite(&c.ssl));
     return true;
 }
@@ -570,7 +570,7 @@ bool request(const char* method, const char* url, const char* extraHeaders, cons
         Log::write("http: %s %s", method, target.path);
         if (!readHead(c, head, kHead, &filled, &bodyStart))
         {
-            Log::write("http: %s no mando cabeceras (%d bytes recibidos)", target.host, filled);
+            Log::write("http: %s sent no headers (%d bytes received)", target.host, filled);
             free(head);
             _snprintf(error, errorSize, tr(Msg::BadAnswer), target.host);
             return false;
@@ -583,7 +583,7 @@ bool request(const char* method, const char* url, const char* extraHeaders, cons
             char length[32], range[64];
             header(head, "Content-Length", length, sizeof(length));
             header(head, "Content-Range", range, sizeof(range));
-            Log::write("http: respuesta %d, Content-Length %s, Content-Range %s", status, length, range);
+            Log::write("http: response %d, Content-Length %s, Content-Range %s", status, length, range);
         }
 
         char value[512];

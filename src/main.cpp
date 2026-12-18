@@ -1332,7 +1332,7 @@ void __cdecl main()
             Route::state() != Route::State::Searching) {
             proxyCheckAt = now;
             if (Settings::proxySearchDue()) {
-                Log::write("ruta: la lista de proxies tiene horas; la renuevo");
+                Log::write("route: proxy list is hours old; searching again");
                 Route::startSearch();
             }
         }
@@ -1448,7 +1448,7 @@ void __cdecl main()
                 char xbe[160];
                 _snprintf(xbe, sizeof(xbe), "%s\\%s\\default.xbe", g.folder, g.name);
                 xbe[sizeof(xbe) - 1] = 0;
-                Log::write("abrir: %s", xbe);
+                Log::write("open: %s", xbe);
                 Gfx::beginFrame(0xFF000000);
                 drawBackground(ui);
                 Gfx::textCenter(Gfx::kTitle, g.name, Gfx::kWidth / 2.0f, 210, kText);
@@ -1462,10 +1462,10 @@ void __cdecl main()
                 folder[sizeof(folder) - 1] = 0;
                 if (Drives::mapDTo(folder)) {
                     const DWORD result = XLaunchNewImage("D:\\default.xbe", NULL);
-                    Log::write("abrir: fallo al lanzar D:\\default.xbe (%lu)", result);
+                    Log::write("open: launching D:\\default.xbe failed (%lu)", result);
                     Drives::mapDTo(nullptr);
                 } else {
-                    Log::write("abrir: no se pudo apuntar D: a %s", folder);
+                    Log::write("open: cannot map D: to %s", folder);
                 }
                 // Solo se llega aqui si no arranco. D: vuelve a la carpeta de la tienda.
                 Drives::mount();

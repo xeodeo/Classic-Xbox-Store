@@ -174,12 +174,12 @@ DWORD WINAPI serverThread(void*)
     address.sin_addr.s_addr = INADDR_ANY;
     if (listener == INVALID_SOCKET || bind(listener, reinterpret_cast<sockaddr*>(&address), sizeof(address)) != 0 ||
         listen(listener, 4) != 0) {
-        Log::write("web: no se puede escuchar en el puerto %d (%d)", kPort, WSAGetLastError());
+        Log::write("web: cannot listen on port %d (%d)", kPort, WSAGetLastError());
         if (listener != INVALID_SOCKET) closesocket(listener);
         InterlockedExchange(&s_started, 0);   // the next network check tries again
         return 0;
     }
-    Log::write("web: escuchando en el puerto %d", kPort);
+    Log::write("web: listening on port %d", kPort);
     for (;;) {
         const SOCKET client = accept(listener, NULL, NULL);
         if (client == INVALID_SOCKET) {
@@ -205,7 +205,7 @@ void start()
     if (h) {
         CloseHandle(h);
     } else {
-        Log::write("web: no se pudo crear el hilo");
+        Log::write("web: cannot create server thread");
         InterlockedExchange(&s_started, 0);
     }
 }

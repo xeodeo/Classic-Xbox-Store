@@ -132,7 +132,7 @@ DWORD WINAPI searchThread(void*)
     int order[Route::kMaxResults];
     int good = 0;
     for (int i = 1; i < count; ++i) {
-        Log::write("ruta: %s %.2f MB/s", s_results[i].label, s_results[i].speed);
+        Log::write("route: %s %.2f MB/s", s_results[i].label, s_results[i].speed);
         if (s_results[i].speed > 0 && s_results[i].speed >= direct * 0.6f) order[good++] = i;
     }
     for (int i = 1; i < good; ++i)
@@ -156,7 +156,7 @@ DWORD WINAPI searchThread(void*)
     } else {
         _snprintf(s_message, sizeof(s_message), tr(Msg::ProxySearchFoundNone), direct);
     }
-    Log::write("ruta: %s", s_message);
+    Log::write("route: %s", s_message);
     Settings::markProxySearched();
     s_state = Route::State::Done;
     return 0;
