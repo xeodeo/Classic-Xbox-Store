@@ -1,5 +1,6 @@
 #pragma once
 
+#include <optional>
 #include <string>
 
 // Sesion de archive.org: T:\ia_session.json (la de iniciar sesion en la consola)
@@ -26,6 +27,7 @@ const char* loginMessage();
 std::string loginMessageText();
 // Cierra la sesion de la consola (borra T:\ia_session.json).
 void logout();
-// De donde salio la sesion: "consola", "PC" o "".
-const char* source();
+enum class Source { Console, Pc };
+// Where the session file came from; empty without a session.
+std::optional<Source> source();
 }

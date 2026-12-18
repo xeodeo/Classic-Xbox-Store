@@ -23,7 +23,7 @@ const char kPcPath[] = "D:\\ia_session.json";
 bool s_loaded;
 std::string s_user;
 std::string s_cookie;
-const char* s_source = "";
+std::optional<Session::Source> s_source;
 
 Lock s_lock;
 volatile Session::Login s_login = Session::Login::Idle;
@@ -80,11 +80,11 @@ void load()
     s_loaded = true;
     s_user.clear();
     s_cookie.clear();
-    s_source = "";
+    s_source.reset();
     std::vector<unsigned char> bytes;
     // La de la consola primero: si inicias sesion aqui, manda sobre la copiada del PC.
-    if (Files::readAll(kConsolePath, bytes)) s_source = "consola";
-    else if (Files::readAll(kPcPath, bytes)) s_source = "PC";
+    if (Files::readAll(kConsolePath, bytes)) s_source = Session::Source::Console;
+    else if (Files::readAll(kPcPath, bytes)) s_source = Session::Source::Pc;
     else return;
     const std::string text(bytes.begin(), bytes.end());
     stringField(text, "username", s_user);
@@ -182,10 +182,10 @@ const char* cookieHeader()
     return s_cookie.c_str();
 }
 
-const char* source()
+std::optional<Source> source()
 {
     if (!s_loaded) load();
-    return s_cookie.empty() ? "" : s_source;
+    return s_cookie.empty() ? std::nullopt : s_source;
 }
 
 bool startLogin(const char* email, const char* password)

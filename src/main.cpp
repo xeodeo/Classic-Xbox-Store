@@ -697,7 +697,7 @@ void drawFooter(const Ui& ui, const char* left)
     } else if (ui.view == View::Account) {
         x = 110;
         if (Session::loginState() != Session::Login::Working) x = hint(x, y, "A", 0xFF3FB53F, tr(Msg::HintSignIn));
-        if (strcmp(Session::source(), "consola") == 0) x = hint(x, y, "X", 0xFF2F6FD0, tr(Msg::HintSignOut));
+        if (Session::source() == Session::Source::Console) x = hint(x, y, "X", 0xFF2F6FD0, tr(Msg::HintSignOut));
         x = hint(x, y, "Y", 0xFFE0B419, tr(Msg::HintLanguage));
         hint(x, y, "B", 0xFFD03A3A, tr(Msg::HintBack));
         return;
@@ -998,8 +998,8 @@ void drawAccount(const Ui& ui)
         Gfx::text(Gfx::kBody, line, x, y, kGreen);
         y += 24;
         Gfx::text(Gfx::kSmall,
-                  strcmp(Session::source(), "consola") == 0 ? tr(Msg::SignedInHere)
-                                                            : tr(Msg::SessionCopiedFromPc),
+                  Session::source() == Session::Source::Console ? tr(Msg::SignedInHere)
+                                                                : tr(Msg::SessionCopiedFromPc),
                   x, y, kTextDim);
     } else {
         Gfx::text(Gfx::kBody, tr(Msg::NotSignedIn), x, y, kRed);
@@ -1403,7 +1403,7 @@ void __cdecl main()
                     ui.keyboard.open(tr(Msg::PromptEmail), ui.loginEmail.c_str(), false);
                     ui.accountStep = 1;
                 }
-                if ((pressed & kX) && strcmp(Session::source(), "consola") == 0) Session::logout();
+                if ((pressed & kX) && Session::source() == Session::Source::Console) Session::logout();
                 if (pressed & kY) Settings::setLanguage(Lang::next(Lang::current()));   // se guarda
                 if (pressed & (kB | kStart)) ui.view = ui.beforeAccount;
             }
