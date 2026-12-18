@@ -1027,6 +1027,16 @@ bool download(const std::string& url, Download& d, const ResumeState* resume)
     setPhase(Installer::Phase::Downloading, tr(Msg::Downloading));
 
     bool ok = false;
+    // After a pause request more data is still taken for a while, so inflating reaches a
+    // block boundary and checkpoints there; past that it continues from the last checkpoint.
+    const DWORD kPauseGraceMs = 10000;
+    std::optional<DWORD> pauseSeen;
+    const auto pauseDue = [&pauseSeen, kPauseGraceMs, &d]() {
+        if (!s_pause) return false;
+        if (d.stored) return true;   // no checkpoints: nothing to wait for
+        if (!pauseSeen) pauseSeen = GetTickCount();
+        return GetTickCount() - *pauseSeen >= kPauseGraceMs;
+    };
     for (long long segment = 0;; ++segment) {
         if (f->base + segment * kSegment >= f->end) {
             ok = true;   // whole ZIP (without Z_STREAM_END the tree decides whether it is enough)
@@ -1034,7 +1044,7 @@ bool download(const std::string& url, Download& d, const ResumeState* resume)
         }
         const int slot = static_cast<int>(segment % kMaxAhead);
         const DWORD waitStart = GetTickCount();
-        while (!f->ready[slot] && !f->stop && !s_cancel && !s_pause) {
+        while (!f->ready[slot] && !f->stop && !s_cancel && !pauseDue()) {
             Sleep(5);
             report(d);
         }

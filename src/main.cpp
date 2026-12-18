@@ -1369,6 +1369,63 @@ void saveQueue()
     if (!Files::writeAll(kQueuePath, text.data(), text.size())) Log::write("queue: cannot save %s", kQueuePath);
 }
 
+// Applies a stopped install's result to the queue.
+void takeResult(Ui& ui, const Installer::Progress& p, DWORD now, bool exiting)
+{
+    const ActiveEntry a = *ui.active;
+    ui.active.reset();
+    DownloadQueue::Effect effect = DownloadQueue::Effect::None;
+    switch (p.phase) {
+    case Installer::Phase::Done:
+        effect = g_queue.finish(a.id, DownloadQueue::Outcome::Done);
+        if (!exiting) rescanDrives();
+        _snprintf(ui.toast, sizeof(ui.toast), "%s", p.text);
+        ui.toastUntil = now + 5000;
+        break;
+    case Installer::Phase::Paused:
+        // On exit a paused install stays active: it is saved as waiting and continues first.
+        if (!exiting) effect = g_queue.finish(a.id, DownloadQueue::Outcome::Paused);
+        break;
+    case Installer::Phase::Failed:
+        effect = g_queue.fail(a.id, p.text);
+        _snprintf(ui.toast, sizeof(ui.toast), tr(Msg::QueueFailedToast), p.title);
+        ui.toast[sizeof(ui.toast) - 1] = 0;
+        ui.toastUntil = now + 5000;
+        break;
+    default:
+        effect = g_queue.finish(a.id, DownloadQueue::Outcome::Cancelled);
+        break;
+    }
+    if (effect == DownloadQueue::Effect::DeleteData) Installer::discard(a.id, a.drive);   // removed while stopping
+    saveQueue();
+}
+
+// Back in the store: a running install first writes a checkpoint, so nothing is
+// downloaded again, and its result reaches the saved queue.
+void exitStore(Ui& ui)
+{
+    if (ui.active) {
+        Installer::pause();
+        const DWORD start = GetTickCount();
+        std::optional<Installer::Progress> result;
+        while (!(result = Installer::dismiss()) && GetTickCount() - start < 30000) {
+            Gfx::beginFrame(0xFF000000);
+            drawBackground(ui);
+            Gfx::textCenter(Gfx::kBody, tr(Msg::SavingBeforeExit), Gfx::kWidth / 2.0f, 230, kText);
+            Gfx::endFrame();
+        }
+        if (!result) {
+            // Still stopping (all connections hung): its last checkpoint on disk is used.
+            Log::write("store: the install did not stop in 30 s; exiting anyway");
+        } else if (result->phase != Installer::Phase::Idle) {
+            takeResult(ui, *result, GetTickCount(), true);
+        }
+    }
+    saveQueue();
+    Log::write("store: exiting to the dashboard");
+    XLaunchNewImage(NULL, NULL);
+}
+
 void applyQueueAction(Ui& ui, const DownloadQueue::Entry& e, QueueAction action)
 {
     switch (action) {
@@ -1403,34 +1460,7 @@ void runQueue(Ui& ui, DWORD now)
     const bool stopped = phase == Installer::Phase::Done || phase == Installer::Phase::Paused ||
                          phase == Installer::Phase::Failed || phase == Installer::Phase::Cancelled;
     const std::optional<Installer::Progress> result = stopped && ui.active ? Installer::dismiss() : std::nullopt;
-    if (result) {
-        const Installer::Progress& p = *result;
-        const ActiveEntry a = *ui.active;
-        ui.active.reset();
-        DownloadQueue::Effect effect = DownloadQueue::Effect::None;
-        switch (p.phase) {
-        case Installer::Phase::Done:
-            effect = g_queue.finish(a.id, DownloadQueue::Outcome::Done);
-            rescanDrives();
-            _snprintf(ui.toast, sizeof(ui.toast), "%s", p.text);
-            ui.toastUntil = now + 5000;
-            break;
-        case Installer::Phase::Paused:
-            effect = g_queue.finish(a.id, DownloadQueue::Outcome::Paused);
-            break;
-        case Installer::Phase::Failed:
-            effect = g_queue.fail(a.id, p.text);
-            _snprintf(ui.toast, sizeof(ui.toast), tr(Msg::QueueFailedToast), p.title);
-            ui.toast[sizeof(ui.toast) - 1] = 0;
-            ui.toastUntil = now + 5000;
-            break;
-        default:
-            effect = g_queue.finish(a.id, DownloadQueue::Outcome::Cancelled);
-            break;
-        }
-        if (effect == DownloadQueue::Effect::DeleteData) Installer::discard(a.id, a.drive);   // removed while stopping
-        saveQueue();
-    }
+    if (result) takeResult(ui, *result, now, false);
     // Without a session every entry would fail at once: they wait for sign-in.
     if (ui.active || Installer::progress().phase != Installer::Phase::Idle || (!Session::loggedIn() && !STORE_AUTOTEST))
         return;
@@ -1724,7 +1754,7 @@ void __cdecl main()
             if (ui.view == View::Network) ui.view = ui.before;
             else if (ui.view == View::Installed || ui.view == View::Queue) ui.view = View::Store;
         }
-        if ((pressed & kBack) && ui.view == View::Store) XLaunchNewImage(NULL, NULL);
+        if ((pressed & kBack) && ui.view == View::Store) exitStore(ui);
 
 #if STORE_AUTOTEST
         // Test in xemu without a controller: installs a ZIP served from the PC (a
