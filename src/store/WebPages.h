@@ -13,7 +13,7 @@
 // HTML of the console's web pages, from plain values: it has no state of its own.
 namespace WebPages
 {
-enum class Section { Catalog, Queue, Installed, Settings };
+enum class Section { Catalog, Queue, Installed, Settings, Log };
 
 struct Page
 {
@@ -114,6 +114,18 @@ struct SettingsView
     bool proxyOn;
 };
 std::string settings(const SettingsView& view);
+
+struct LogText
+{
+    std::string text;
+    bool cut;   // `text` is the end of the log: its first line is partial
+};
+enum class LogProblem { Missing, Unreadable };
+using LogView = std::variant<LogText, LogProblem>;
+std::string log(const LogView& view);
+
+// Shown while the console exits to the dashboard.
+std::string exiting();
 
 // The sign-in form, with a notice above it.
 std::string loginForm(const std::optional<std::string>& notice);

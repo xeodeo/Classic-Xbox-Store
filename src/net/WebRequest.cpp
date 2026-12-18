@@ -112,10 +112,12 @@ std::variant<Request, Error> parse(const std::string& method, const std::string&
         if (file == "/queue") return Request(ShowQueue{});
         if (file == "/installed") return Request(ShowInstalled{});
         if (file == "/settings") return Request(ShowSettings{});
+        if (file == "/log") return Request(ShowLog{});
     } else if (method == "POST") {
         if (file == "/queue/add") return add(body);
         if (file == "/queue/change") return change(body);
         if (file == "/settings") return settings(body);
+        if (file == "/exit") return Request(ExitToDashboard{});
         if (file == "/login") return Request(Login{});
     }
     return Error::NotFound;

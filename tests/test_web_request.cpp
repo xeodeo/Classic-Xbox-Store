@@ -35,6 +35,8 @@ static void shows_the_pages()
     CHECK(as<ShowQueue>(parse("GET", "/queue", "")));
     CHECK(as<ShowInstalled>(parse("GET", "/installed", "")));
     CHECK(as<ShowSettings>(parse("GET", "/settings?x=1", "")));
+    CHECK(as<ShowLog>(parse("GET", "/log", "")));
+    CHECK(isError(parse("GET", "/exit", ""), Error::NotFound));
     CHECK(isError(parse("GET", "/favicon.ico", ""), Error::NotFound));
     CHECK(isError(parse("POST", "/queue", ""), Error::NotFound));
     CHECK(isError(parse("DELETE", "/", ""), Error::NotFound));
@@ -130,6 +132,11 @@ static void changes_the_settings()
     CHECK(isError(parse("POST", "/settings", "language=en&format=files&proxies=maybe"), Error::Invalid));
 }
 
+static void exits_to_the_dashboard()
+{
+    CHECK(as<ExitToDashboard>(parse("POST", "/exit", "")));
+}
+
 static void signs_in()
 {
     CHECK(as<Login>(parse("POST", "/login", "email=a&password=b")));
@@ -144,6 +151,7 @@ int main()
     rejects_malformed_additions();
     changes_an_entry();
     changes_the_settings();
+    exits_to_the_dashboard();
     signs_in();
     if (failures) return 1;
     printf("test_web_request: ok\n");

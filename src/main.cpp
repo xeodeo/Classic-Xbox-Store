@@ -420,6 +420,7 @@ struct Ui {
     bool proxyPanel = false;      // Network: proxy panel instead of diagnostics
     char toast[96] = "";          // short on-screen notice (a few seconds)
     DWORD toastUntil = 0;
+    std::optional<DWORD> exitRequested;   // from the web page, at this tick
     int installedRowScroll = 0;   // Installed: scroll in rows (headers included)
 
     // Copy of the current letter of the catalog.
@@ -1400,7 +1401,7 @@ void exitStore(Ui& ui)
     }
     saveQueue();
     Log::write("store: exiting to the dashboard");
-    XLaunchNewImage(NULL, NULL);
+    Log::write("store: exiting failed (%lu)", XLaunchNewImage(NULL, NULL));   // returns only on failure
 }
 
 void applyQueueAction(Ui& ui, const DownloadQueue::Entry& e, DownloadQueue::Action action)
@@ -1682,6 +1683,25 @@ WebServer::Response webChangeSettings(const WebRequest::ChangeSettings& request)
     return WebServer::Redirect{"/settings"};
 }
 
+// The log can be several MB: the page shows its end, where an install failure is.
+const unsigned long kLogPageBytes = 64 * 1024;
+
+WebServer::Response webLog()
+{
+    const std::variant<Log::Tail, Log::TailError> tail = Log::tail(kLogPageBytes);
+    WebPages::LogView view = WebPages::LogProblem::Unreadable;
+    if (const Log::Tail* t = std::get_if<Log::Tail>(&tail)) view = WebPages::LogText{t->text, t->cut};
+    else if (std::get<Log::TailError>(tail) == Log::TailError::NoFile) view = WebPages::LogProblem::Missing;
+    return webPage(WebPages::Section::Log, WebPages::log(view), std::nullopt);
+}
+
+WebServer::Response webExit(Ui& ui, DWORD now)
+{
+    Log::write("store: exit requested from the web page");
+    ui.exitRequested = now;
+    return WebServer::Html{WebPages::document({std::nullopt, "", WebPages::exiting(), std::nullopt})};
+}
+
 WebServer::Response answerWeb(Ui& ui, const WebRequest::Request& request)
 {
     const DWORD now = GetTickCount();
@@ -1689,6 +1709,8 @@ WebServer::Response answerWeb(Ui& ui, const WebRequest::Request& request)
     if (std::holds_alternative<WebRequest::ShowQueue>(request)) return webQueue();
     if (std::holds_alternative<WebRequest::ShowInstalled>(request)) return webInstalled();
     if (std::holds_alternative<WebRequest::ShowSettings>(request)) return webSettings(ui);
+    if (std::holds_alternative<WebRequest::ShowLog>(request)) return webLog();
+    if (std::holds_alternative<WebRequest::ExitToDashboard>(request)) return webExit(ui, now);
     if (const auto* r = std::get_if<WebRequest::AddToQueue>(&request)) return webAdd(ui, *r, now);
     if (const auto* r = std::get_if<WebRequest::ChangeEntry>(&request)) return webChange(ui, *r);
     if (const auto* r = std::get_if<WebRequest::ChangeSettings>(&request)) return webChangeSettings(*r);
@@ -1924,6 +1946,12 @@ void __cdecl main()
             else if (ui.view == View::Installed || ui.view == View::Queue) ui.view = View::Store;
         }
         if ((pressed & kBack) && ui.view == View::Store) exitStore(ui);
+        // The server thread sends the reply after this thread answers: the
+        // dashboard is started only once the browser had time to receive it.
+        if (ui.exitRequested && now - *ui.exitRequested >= 1000) {
+            ui.exitRequested.reset();   // tried once, as Back
+            exitStore(ui);
+        }
 
 #if STORE_AUTOTEST
         // Test in xemu without a controller: installs a ZIP served from the PC (a

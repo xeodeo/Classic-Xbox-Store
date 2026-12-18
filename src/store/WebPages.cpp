@@ -149,6 +149,7 @@ std::string document(const Page& page)
         {Section::Queue, "/queue", Msg::SectionQueue},
         {Section::Installed, "/installed", Msg::SectionInstalled},
         {Section::Settings, "/settings", Msg::SectionSettings},
+        {Section::Log, "/log", Msg::WebLog},
     };
     std::string html = "<!DOCTYPE html><html><head><meta charset=\"utf-8\">"
                        "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">";
@@ -246,6 +247,26 @@ std::string settings(const SettingsView& view)
     } else {
         html += escape(tr(Msg::ProxiesNone));
     }
-    return html + "</p><button>" + escape(tr(Msg::WebSave)) + "</button></form>";
+    return html + "</p><button>" + escape(tr(Msg::WebSave)) + "</button></form>" +
+           "<h2>" + escape(tr(Msg::WebDashboardTitle)) + "</h2>" + paragraph(tr(Msg::WebExitHelp)) +
+           "<form method=\"post\" action=\"/exit\"><button>" + escape(tr(Msg::WebExit)) + "</button></form>";
+}
+
+std::string log(const LogView& view)
+{
+    if (const LogProblem* problem = std::get_if<LogProblem>(&view))
+        return paragraph(tr(*problem == LogProblem::Missing ? Msg::WebLogMissing : Msg::WebLogUnreadable));
+    const LogText& log = std::get<LogText>(view);
+    std::string text = log.text;
+    if (log.cut) {
+        const size_t newline = text.find('\n');
+        text = newline == std::string::npos ? std::string() : text.substr(newline + 1);
+    }
+    return (log.cut ? paragraph(tr(Msg::WebLogEnd)) : std::string()) + "<pre>" + escape(text) + "</pre>";
+}
+
+std::string exiting()
+{
+    return paragraph(tr(Msg::WebExiting));
 }
 } // namespace WebPages

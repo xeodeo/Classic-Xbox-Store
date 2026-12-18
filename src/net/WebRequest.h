@@ -20,6 +20,7 @@ struct ShowCatalog
 struct ShowQueue {};
 struct ShowInstalled {};
 struct ShowSettings {};
+struct ShowLog {};
 
 struct AddToQueue
 {
@@ -42,11 +43,15 @@ struct ChangeSettings
     std::optional<bool> proxyOn;   // absent when no proxies are saved
 };
 
+// Saves a running download as Back does, then starts the dashboard: its FTP
+// server is how a new build reaches the console.
+struct ExitToDashboard {};
+
 // Credentials stay in the body, which the server wipes after use.
 struct Login {};
 
-using Request =
-    std::variant<ShowCatalog, ShowQueue, ShowInstalled, ShowSettings, AddToQueue, ChangeEntry, ChangeSettings, Login>;
+using Request = std::variant<ShowCatalog, ShowQueue, ShowInstalled, ShowSettings, ShowLog, AddToQueue, ChangeEntry,
+                             ChangeSettings, ExitToDashboard, Login>;
 
 enum class Error { NotFound, Invalid };
 

@@ -154,6 +154,15 @@ static void settings_signed_out()
     snapshot("settings_signed_out", WebPages::settings(view));
 }
 
+static void log_lines()
+{
+    snapshot("log", WebPages::log(WebPages::LogText{"store: started\r\nqueue: <added> & ok\r\n", false}));
+    snapshot("log_cut", WebPages::log(WebPages::LogText{"ed\r\ninstall: image of 3 sectors\r\n", true}));
+    snapshot("log_missing", WebPages::log(WebPages::LogProblem::Missing));
+    snapshot("log_unreadable", WebPages::log(WebPages::LogProblem::Unreadable));
+    snapshot("exiting", WebPages::exiting());
+}
+
 int main()
 {
     document_with_status_and_refresh();
@@ -165,6 +174,7 @@ int main()
     settings_signed_in();
     settings_signing_in_elsewhere();
     settings_signed_out();
+    log_lines();
     if (failures) return 1;
     printf("test_web_pages: ok\n");
     return 0;

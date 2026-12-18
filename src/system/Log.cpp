@@ -144,6 +144,30 @@ void write(const char* format, ...)
     unlock();
 }
 
+std::variant<Tail, TailError> tail(unsigned long maxBytes)
+{
+    // Allocated before the lock: a throw while holding it would stop every later Log::write.
+    Tail result{std::string(maxBytes, '\0'), false};
+    lock();   // no line is half written while it is read
+    HANDLE f = CreateFileA(kPath, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    if (f == INVALID_HANDLE_VALUE) {
+        unlock();
+        return TailError::NoFile;
+    }
+    const DWORD size = GetFileSize(f, NULL);
+    const DWORD start = size > maxBytes ? size - maxBytes : 0;
+    DWORD got = 0;
+    const bool ok = size != INVALID_FILE_SIZE &&
+                    SetFilePointer(f, static_cast<LONG>(start), NULL, FILE_BEGIN) != INVALID_SET_FILE_POINTER &&
+                    ReadFile(f, &result.text[0], size - start, &got, NULL);
+    CloseHandle(f);
+    unlock();
+    if (!ok) return TailError::ReadFailed;
+    result.text.resize(got);
+    result.cut = start > 0;
+    return result;
+}
+
 void installCrashHandler()
 {
     s_mainThreadId = GetCurrentThreadId();
