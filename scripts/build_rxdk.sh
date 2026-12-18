@@ -4,7 +4,7 @@
 # the PE patch scripts of the CMake build are not used.
 #
 # usage: scripts/build_rxdk.sh [Release|Debug]
-# needs: the RXDK environment (. rxdk-toolchain/env.sh), python3
+# needs: the RXDK environment (. <folder>/env.sh, from scripts/install_rxdk.sh <folder>), python3
 set -euo pipefail
 
 CONFIG=${1:-Release}

@@ -1,0 +1,40 @@
+name: Build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    name: Host tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - run: make -C tests
+
+  xbox:
+    name: Xbox build (RXDK)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install RXDK
+        run: scripts/install_rxdk.sh "$RUNNER_TEMP/rxdk"
+      - name: Build
+        run: |
+          . "$RUNNER_TEMP/rxdk/env.sh"
+          scripts/build_rxdk.sh Release
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ClassicXboxStore
+          path: |
+            build/rxdk/out/Release/Build/ClassicXboxStore/
+            build/rxdk/out/Release/XISO/ClassicXboxStore.iso
+          if-no-files-found: error
