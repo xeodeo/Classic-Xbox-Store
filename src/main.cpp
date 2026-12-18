@@ -691,7 +691,8 @@ void drawFooter(const Ui& ui, const char* left)
         x = 110;
         x = hint(x, y, "A", 0xFF3FB53F, tr("probar"));
         x = hint(x, y, "Y", 0xFFE0B419, tr("proxies"));
-        hint(x, y, "X", 0xFF2F6FD0, tr("volver"));
+        x = hint(x, y, "B", 0xFFD03A3A, tr("volver"));
+        hint(x, y, "Back", 0xFF707070, tr("salir"));
         return;
     } else if (ui.view == View::Account) {
         x = 110;
@@ -701,13 +702,15 @@ void drawFooter(const Ui& ui, const char* left)
         hint(x, y, "B", 0xFFD03A3A, tr("volver"));
         return;
     } else {
+        // Installed: B and Y both lead back to the store; only B is shown, so the row fits.
         if (ui.view == View::Store) x = hint(x, y, "A", 0xFF3FB53F, tr("instalar"));
         if (ui.view == View::Installed) x = hint(x, y, "A", 0xFF3FB53F, tr("abrir"));
-        x = hint(x, y, "Y", 0xFFE0B419, ui.view == View::Store ? tr("instalados") : tr("tienda"));
+        if (ui.view == View::Store) x = hint(x, y, "Y", 0xFFE0B419, tr("instalados"));
         x = hint(x, y, "X", 0xFF2F6FD0, tr("red"));
         x = hint(x, y, "Start", 0xFF707070, tr("cuenta"));
+        if (ui.view == View::Installed) x = hint(x, y, "B", 0xFFD03A3A, tr("volver"));
     }
-    x = hint(x, y, "B", 0xFFD03A3A, tr("salir"));
+    x = hint(x, y, "Back", 0xFF707070, tr("salir"));
 
     // Espacio libre de cada unidad que existe.
     char space[96] = "";
@@ -1507,7 +1510,13 @@ void __cdecl main()
                 ui.view = View::Network;
             }
         }
-        if (pressed & kB) XLaunchNewImage(NULL, NULL);   // vuelve al panel (pressed = 0 en dialogos)
+        // B goes back one level and never leaves the store; only BACK does
+        // (dialogs, the keyboard and the account screen clear `pressed`).
+        if (pressed & kB) {
+            if (ui.view == View::Network) ui.view = ui.before;
+            else if (ui.view == View::Installed) ui.view = View::Store;
+        }
+        if (pressed & kBack) XLaunchNewImage(NULL, NULL);
 
 #if STORE_AUTOTEST
         // Prueba en xemu sin mando: instala un ZIP servido desde el PC (servidor

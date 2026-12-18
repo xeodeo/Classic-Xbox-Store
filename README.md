@@ -117,7 +117,8 @@ The XDK compiler is Visual C++ 7.1 (2003), which doesn't understand C++17. So tw
 | Start | Account (Y: language) | Account | Account |
 | Left / right | letter | — | — |
 | Triggers | page | page | — |
-| B | back to dashboard | back to dashboard | back to dashboard |
+| B | - | go to Store | back |
+| Back | back to dashboard | back to dashboard | back to dashboard |
 
 ## Credits
 

@@ -117,7 +117,8 @@ O compilador do XDK é o Visual C++ 7.1 (2003), que não entende C++17. Então d
 | Start | Conta (Y: idioma) | Conta | Conta |
 | Esquerda / direita | letra | — | — |
 | Gatilhos | página | página | — |
-| B | voltar ao painel | voltar ao painel | voltar ao painel |
+| B | - | ir para a Loja | voltar |
+| Back | voltar ao painel | voltar ao painel | voltar ao painel |
 
 ## Créditos
 
