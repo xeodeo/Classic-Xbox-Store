@@ -3,9 +3,10 @@ CXX ?= g++
 PYTHON ?= python3
 CXXFLAGS = -std=c++17 -Wall -Wextra -Werror -g -fsanitize=address,undefined -I../src -Iout/gen
 
-run: out/test_webform out/test_lang
+run: out/test_webform out/test_lang out/test_settings_file
 	out/test_webform
 	out/test_lang
+	out/test_settings_file
 	$(PYTHON) -I test_make_lang.py
 
 out/test_webform: test_webform.cpp ../src/net/WebForm.cpp ../src/net/WebForm.h
@@ -19,6 +20,9 @@ out/gen/LangTable.inc: out/gen/LangMessages.h
 
 out/test_lang: test_lang.cpp ../src/ui/Lang.cpp ../src/ui/Lang.h out/gen/LangMessages.h out/gen/LangTable.inc
 	$(CXX) $(CXXFLAGS) -o $@ test_lang.cpp ../src/ui/Lang.cpp
+
+out/test_settings_file: test_settings_file.cpp ../src/store/SettingsFile.cpp ../src/store/SettingsFile.h ../src/ui/Lang.cpp out/gen/LangTable.inc
+	$(CXX) $(CXXFLAGS) -o $@ test_settings_file.cpp ../src/store/SettingsFile.cpp ../src/ui/Lang.cpp
 
 clean:
 	rm -rf out
