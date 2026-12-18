@@ -108,7 +108,7 @@ DWORD WINAPI loginThread(void*)
         email.swap(s_loginEmail);
         password.swap(s_loginPassword);
     }
-    const std::string body = "email=" + Catalog::urlEncode(email) + "&password=" + Catalog::urlEncode(password);
+    std::string body = "email=" + Catalog::urlEncode(email) + "&password=" + Catalog::urlEncode(password);
     password.assign(password.size(), '\0');
     unsigned char* data = nullptr;
     int length = 0;
@@ -118,6 +118,7 @@ DWORD WINAPI loginThread(void*)
                                        "Content-Type: application/x-www-form-urlencoded\r\n", body.data(),
                                        static_cast<int>(body.size()), 64 * 1024, &data, &length, &response, error,
                                        sizeof(error));
+    body.assign(body.size(), '\0');
     if (!ok) {
         // Con datos que no valen, archive.org responde 401.
         Log::write("sesion: no se pudo iniciar (HTTP %d, %s)", response.status, error);
@@ -187,18 +188,21 @@ const char* source()
     return s_cookie.empty() ? "" : s_source;
 }
 
-void startLogin(const char* email, const char* password)
+bool startLogin(const char* email, const char* password)
 {
-    if (s_login == Login::Working) return;
     {
+        // Checked and set together: the console keyboard and the web page can both start one.
         Guard guard(s_lock);
+        if (s_login == Login::Working) return false;
         s_loginEmail = email;
         s_loginPassword = password;
+        _snprintf(s_loginMessage, sizeof(s_loginMessage) - 1, "%s", tr("Iniciando sesion en archive.org..."));
+        s_login = Login::Working;
     }
-    setLogin(Login::Working, tr("Iniciando sesion en archive.org..."));
     HANDLE h = CreateThread(NULL, 256 * 1024, loginThread, NULL, 0, NULL);
     if (h) CloseHandle(h);
     else setLogin(Login::Failed, tr("No se pudo iniciar sesion"));
+    return true;
 }
 
 Login loginState()
@@ -208,6 +212,12 @@ Login loginState()
 
 const char* loginMessage()
 {
+    return s_loginMessage;
+}
+
+std::string loginMessageText()
+{
+    Guard guard(s_lock);
     return s_loginMessage;
 }
 

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <string>
+
 // Sesion de archive.org: T:\ia_session.json (la de iniciar sesion en la consola)
 // o D:\ia_session.json (copiada del PC, de Classic Xbox Loader; mismo formato).
 namespace Session
@@ -16,9 +18,12 @@ const char* cookieHeader();
 // (services/xauthn, el que usa su programa "ia"). La contraseña no se guarda;
 // solo las cookies que devuelve, en T:\ia_session.json.
 enum class Login { Idle, Working, Ok, Failed };
-void startLogin(const char* email, const char* password);
+// False when a login is already running; nothing changes then.
+bool startLogin(const char* email, const char* password);
 Login loginState();
 const char* loginMessage();
+// Copy of the message, safe to take from another thread.
+std::string loginMessageText();
 // Cierra la sesion de la consola (borra T:\ia_session.json).
 void logout();
 // De donde salio la sesion: "consola", "PC" o "".
