@@ -226,7 +226,7 @@ void runProbes(unsigned long archive)
     }
     // Cifrado de verdad: datos de archive.org y una imagen de GitHub (portadas).
     probeHttps("HTTPS archive.org", "https://archive.org/metadata/microsoft_xbox_a/metadata");
-    probeHttps("HTTPS GitHub (portadas)",
+    probeHttps(tr(Msg::ProbeGithubCovers),
                "https://raw.githubusercontent.com/MobCat/MobCats-original-xbox-game-list/main/background/4D53/4D530064.jpg");
 }
 
@@ -280,7 +280,7 @@ DWORD WINAPI testThread(void*)
         g_archive = ArchiveState::Failed;
     } else {
         Network::tcpClose(s);
-        _snprintf(g_archiveText, sizeof(g_archiveText), "archive.org %lu ms  ·  DNS %s", ms, via);
+        _snprintf(g_archiveText, sizeof(g_archiveText), tr(Msg::ArchiveLatency), ms, via);
         g_archive = ArchiveState::Ok;
     }
     runProbes(address);
@@ -323,7 +323,7 @@ void speedTest(const char* label, bool blocking)
     const bool ok = Http::get("http://10.0.2.2:8000/Halo%20-%20Combat%20Evolved%20%28Europe%29.zip",
                               "Range: bytes=0-31457279\r\n", countSink, &bytes, &response, error, sizeof(error));
     const DWORD ms = GetTickCount() - start;
-    _snprintf(p.result, sizeof(p.result), "%s%.2f MB/s  (%d MB en %lu ms)", ok ? "" : tr(Msg::ProbeFailed),
+    _snprintf(p.result, sizeof(p.result), "%s%.2f MB/s  (%d MB in %lu ms)", ok ? "" : tr(Msg::ProbeFailed),
               bytes / 1048576.0 / (ms / 1000.0 + 0.001), static_cast<int>(bytes / 1048576), ms);
     p.state = ok ? ProbeState::Ok : ProbeState::Failed;
     Network::setBlockingStreams(false);
@@ -333,9 +333,9 @@ DWORD WINAPI speedTestThread(void*)
 {
     while (g_testRunning) Sleep(100);
     g_probeCount = 0;
-    speedTest("HTTP local, sin bloqueo", false);
-    speedTest("HTTP local, bloqueante", true);
-    speedTest("HTTP local, sin bloqueo (otra vez)", false);
+    speedTest("HTTP local, non-blocking", false);
+    speedTest("HTTP local, blocking", true);
+    speedTest("HTTP local, non-blocking (again)", false);
     return 0;
 }
 #endif
@@ -647,7 +647,7 @@ void drawHeader(const Ui& ui)
     } else if (g_archive == ArchiveState::Checking) {
         _snprintf(line, sizeof(line), tr(Msg::LookingForArchive), g_ip);
     } else if (g_archive == ArchiveState::Ok) {
-        _snprintf(line, sizeof(line), "%s  ·  %s", g_ip, g_archiveText);
+        _snprintf(line, sizeof(line), tr(Msg::JoinedPair), g_ip, g_archiveText);
         color = kGreen;
     } else {
         _snprintf(line, sizeof(line), "%s", g_archiveText);

@@ -1056,7 +1056,7 @@ std::string folderName(const std::string& title)
     while (!out.empty() && (out.back() == ' ' || out.back() == '.')) out.pop_back();
     if (out.size() > 40) out.resize(40);
     while (!out.empty() && (out.back() == ' ' || out.back() == '.')) out.pop_back();
-    return out.empty() ? "Juego" : out;
+    return out.empty() ? "Game" : out;
 }
 
 // Tamaño de un archivo, o -1 si no existe.
