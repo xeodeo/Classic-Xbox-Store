@@ -12,7 +12,7 @@ namespace
 ArtIndex::Entry* s_entries;
 int s_count;
 
-// Parte la tabla una vez: copia el texto y cambia tabuladores y saltos por 0.
+// Splits the table once: copies the text and turns tabs and newlines into 0.
 void load()
 {
     if (s_entries) return;
@@ -32,7 +32,7 @@ void load()
             const bool endOfLine = *p != '\t';
             if (*p) *p++ = 0;
             if (endOfLine) {
-                for (int rest = f + 1; rest < 6; ++rest) fields[rest] = p - 1;   // "" (el 0 recien puesto)
+                for (int rest = f + 1; rest < 6; ++rest) fields[rest] = p - 1;   // "" (the 0 just written)
                 break;
             }
         }

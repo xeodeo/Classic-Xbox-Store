@@ -3,21 +3,21 @@
 #include <optional>
 #include <string>
 
-// Sesion de archive.org: T:\ia_session.json (la de iniciar sesion en la consola)
-// o D:\ia_session.json (copiada del PC, de Classic Xbox Loader; mismo formato).
+// archive.org session: T:\ia_session.json (from signing in on the console)
+// or D:\ia_session.json (copied from the PC by Classic Xbox Loader; same format).
 namespace Session
 {
-// Lee el archivo (una vez; reload() vuelve a mirar).
+// Reads the file once; reload() reads it again.
 bool loggedIn();
 void reload();
 
-const char* user();               // correo o nombre, "" si no hay sesion
-// "Cookie: logged-in-user=...; logged-in-sig=...\r\n", o "" si no hay sesion.
+const char* user();               // email or name, "" without a session
+// "Cookie: logged-in-user=...; logged-in-sig=...\r\n", or "" without a session.
 const char* cookieHeader();
 
-// Iniciar sesion desde la consola: POST al servicio oficial de archive.org
-// (services/xauthn, el que usa su programa "ia"). La contraseña no se guarda;
-// solo las cookies que devuelve, en T:\ia_session.json.
+// Sign in from the console: POST to the official archive.org service
+// (services/xauthn, used by its "ia" program). The password is not stored,
+// only the returned cookies, in T:\ia_session.json.
 enum class Login { Idle, Working, Ok, Failed };
 // False when a login is already running; nothing changes then.
 bool startLogin(const char* email, const char* password);
@@ -25,7 +25,7 @@ Login loginState();
 const char* loginMessage();
 // Copy of the message, safe to take from another thread.
 std::string loginMessageText();
-// Cierra la sesion de la consola (borra T:\ia_session.json).
+// Signs out on the console (deletes T:\ia_session.json).
 void logout();
 enum class Source { Console, Pc };
 // Where the session file came from; empty without a session.

@@ -2,25 +2,25 @@
 
 #include "ui/Lang.h"
 
-// Ajustes que se guardan en T:\cxs_config.txt (lineas "clave=valor").
+// Settings stored in T:\cxs_config.txt.
 namespace Settings
 {
 const int kMaxProxies = 6;
 
 void load();
 
-// Proxies para las descargas ("ip:puerto", el mejor primero) y si estan activos.
+// Download proxies ("ip:port", best first) and whether they are on.
 int proxyCount();
 const char* proxyAt(int index);
 bool proxyOn();
 void setProxies(const char* const* list, int count, bool on);
 void setProxyOn(bool on);
 
-// La lista de proxies gratis cambia a diario: se vuelve a buscar sola (si estan
-// activos) cuando la ultima busqueda tiene mas de unas horas. Reloj de la Xbox.
+// The free proxy list changes daily: a new search runs by itself (when they
+// are on) once the last one is a few hours old. Uses the Xbox clock.
 bool proxySearchDue();
 void markProxySearched();
 
-// Idioma de la interfaz (ingles hasta que se cambie; luego se queda).
+// UI language: English until changed, then stored.
 void setLanguage(Lang::Language language);
 }

@@ -1,12 +1,6 @@
-// Classic Xbox Store - prueba 3.
-//
-// La pantalla de inicio de la tienda, con lo que ya funciona en la consola:
-//   - espacio real de E:, F: y G: (montadas a mano: XAPI solo monta D:);
-//   - donde estan los juegos y cuales son;
-//   - que la red llega a archive.org: IP, DNS (el de la Xbox o, si no responde,
-//     1.1.1.1 / 8.8.8.8) y conexion TCP al puerto 443. El cifrado viene despues.
-// El estilo sigue a PKGi: una lista compacta entre dos lineas finas, el estado
-// arriba a la derecha y el espacio libre abajo.
+// Classic Xbox Store: UI views, input handling and the network diagnostics.
+// The style follows PKGi: a compact list between two thin lines, status at the
+// top right and free space at the bottom.
 
 #include "XboxXtl.h"
 
@@ -37,8 +31,6 @@
 
 namespace {
 
-// --- colores ----------------------------------------------------------------------
-
 const unsigned long kGreen = 0xFF7CD67C;
 const unsigned long kRed = 0xFFFF6B5E;
 const unsigned long kText = 0xFFF2F7F2;
@@ -49,8 +41,6 @@ const unsigned long kRule = 0x80FFFFFF;
 const unsigned long kSelected = 0x40FFFFFF;
 
 const float kMargin = 32;
-
-// --- mando ------------------------------------------------------------------------
 
 enum : unsigned {
     kUp = 1, kDown = 2, kA = 4, kB = 8, kX = 16, kLeft = 32, kRight = 64, kY = 128, kPageUp = 256, kPageDown = 512,
@@ -101,12 +91,11 @@ void initInput()
         if (present & (1u << p)) g_pads[p] = XInputOpen(XDEVICE_TYPE_GAMEPAD, p, XDEVICE_NO_SLOT, NULL);
 }
 
-// --- pruebas (en otro hilo, para que la pantalla no se congele) --------------------
-
 enum class NetState { Starting, Offline, Online };
 enum class ArchiveState { Waiting, Checking, Ok, Failed };
 
-// El hilo escribe los textos antes de cambiar el estado; la pantalla solo lee.
+// Checks run on a worker thread so the UI does not freeze. The thread writes the
+// texts before changing the state; the UI only reads.
 volatile LONG g_drivesReady;
 volatile LONG g_testRunning;
 volatile NetState g_net = NetState::Starting;
@@ -114,7 +103,7 @@ volatile ArchiveState g_archive = ArchiveState::Waiting;
 char g_ip[24];
 char g_archiveText[128];
 
-// Diagnostico de red (boton X): varias conexiones para ver cual falla y por que.
+// Network diagnostics (X button): several connections to see which fails and why.
 enum class ProbeState { Pending, Ok, Failed, Info };
 struct Probe {
     char label[48];
@@ -209,7 +198,7 @@ void runProbes(unsigned long archive)
     unsigned long router = 0;
     if (g_ip[0]) {
         router = inet_addr(g_ip);
-        reinterpret_cast<unsigned char*>(&router)[3] = 1;   // a.b.c.1, el router habitual
+        reinterpret_cast<unsigned char*>(&router)[3] = 1;   // a.b.c.1, the usual router
     }
     if (archive) {
         probeTcp("archive.org : 443", archive, 443, false);
@@ -224,7 +213,7 @@ void runProbes(unsigned long archive)
         _snprintf(label, sizeof(label), "Router %s : 80", routerText);
         probeTcp(label, router, 80, false);
     }
-    // Cifrado de verdad: datos de archive.org y una imagen de GitHub (portadas).
+    // Real TLS: archive.org data and a GitHub image (covers).
     probeHttps("HTTPS archive.org", "https://archive.org/metadata/microsoft_xbox_a/metadata");
     probeHttps(tr(Msg::ProbeGithubCovers),
                "https://raw.githubusercontent.com/MobCat/MobCats-original-xbox-game-list/main/background/4D53/4D530064.jpg");
@@ -295,7 +284,7 @@ DWORD WINAPI rescanThread(void*)
     return 0;
 }
 
-// Vuelve a buscar juegos (tras instalar uno). La lista no se lee mientras tanto.
+// Scans for games again (after an install). The list is not read meanwhile.
 void rescanDrives()
 {
     if (g_testRunning || !g_drivesReady) return;
@@ -348,11 +337,9 @@ void startTest()
     else InterlockedExchange(&g_testRunning, 0);
 }
 
-// --- pantalla (estilo PKGi: listas compactas entre dos lineas finas) -----------------
-//
-// Tres vistas: Tienda (catalogo de archive.org por letras), Instalados y Red.
-// En Tienda e Instalados, el juego elegido pone su fondo detras (fundido) y su
-// portada a la derecha; el arte llega de store/Art en otro hilo.
+// Three views: Store (archive.org catalog by letter), Installed and Network.
+// In Store and Installed the selected game shows its background behind (faded)
+// and its cover on the right; the art comes from store/Art on another thread.
 
 enum class View { Store, Installed, Network, Account };
 
@@ -363,14 +350,14 @@ const float kListTopInstalled = 58;
 const float kRowHeight = 22;
 const float kRuleBottom = 404;
 const float kCoverW = 150, kCoverH = 210;
-const float kListRight = Gfx::kWidth - kMargin - kCoverW - 16;   // la portada va a la derecha
+const float kListRight = Gfx::kWidth - kMargin - kCoverW - 16;   // the cover sits on the right
 
 struct Cursor {
     int selected = 0;
     int scroll = 0;
 };
 
-// Una capa del fondo: la imagen y su opacidad animada.
+// One background layer: the image and its animated opacity.
 struct Layer {
     Gfx::Image image;
     const ArtIndex::Entry* entry = nullptr;
@@ -379,48 +366,48 @@ struct Layer {
 
 struct Ui {
     View view = View::Store;
-    View before = View::Store;   // a donde vuelve X desde Red
+    View before = View::Store;   // where X returns to from Network
     int letter = 1;              // A
     Cursor store, installed;
-    // Cuenta (Start): menu, o teclado para el correo (1) o la contraseña (2).
+    // Account (Start): menu, or keyboard for the email (1) or the password (2).
     View beforeAccount = View::Store;
     int accountStep = 0;
     std::string loginEmail;
     Keyboard keyboard;
-    char launchError[96] = "";    // si un juego no arranco
-    bool proxyPanel = false;      // Red: panel de proxies en vez del diagnostico
-    char toast[96] = "";          // aviso corto en pantalla (unos segundos)
+    char launchError[96] = "";    // set when a game did not start
+    bool proxyPanel = false;      // Network: proxy panel instead of diagnostics
+    char toast[96] = "";          // short on-screen notice (a few seconds)
     DWORD toastUntil = 0;
-    int installedRowScroll = 0;   // Instalados: desplazamiento en filas (con los titulos)
+    int installedRowScroll = 0;   // Installed: scroll in rows (headers included)
 
-    // Copia del catalogo de la letra actual.
+    // Copy of the current letter of the catalog.
     std::vector<Catalog::Game> games;
     Catalog::State state = Catalog::State::Empty;
     std::string message;
     long version = -1;
     int shownLetter = -1;
 
-    // Arte del juego elegido.
+    // Art of the selected game.
     const ArtIndex::Entry* selectedArt = nullptr;
     DWORD selectedSince = 0;
     bool artRequested = false;
     Gfx::Image cover;
     const ArtIndex::Entry* coverFor = nullptr;
-    Layer background, fading;   // la nueva y la que se va
+    Layer background, fading;   // the new one and the one fading out
 
-    // Instalar.
-    bool confirm = false;          // dialogo "Instalar X en F:\Games"
+    // Install.
+    bool confirm = false;          // dialog "Install X to F:\Games"
     Catalog::Game confirmGame;
     char confirmDrive = 'E';
-    bool confirmCancel = false;    // "¿Cancelar la descarga?"
+    bool confirmCancel = false;    // "Cancel the download?"
 
-    // Descarga a medias de otra vez: se pregunta al arrancar.
+    // Unfinished download from an earlier session: asked at startup.
     bool resumeChecked = false;
     bool resumePrompt = false;
     Installer::Pending resumeInfo;
 };
 
-// Corta el texto con "..." para que quepa en `maxWidth`.
+// Cuts the text with "..." to fit `maxWidth`.
 void fit(Gfx::Font font, const char* src, float maxWidth, char* out, int size)
 {
     _snprintf(out, size, "%s", src);
@@ -429,13 +416,13 @@ void fit(Gfx::Font font, const char* src, float maxWidth, char* out, int size)
     int len = static_cast<int>(strlen(out));
     while (len > 0) {
         --len;
-        while (len > 0 && (static_cast<unsigned char>(out[len]) & 0xC0) == 0x80) --len;   // no partir una tilde
+        while (len > 0 && (static_cast<unsigned char>(out[len]) & 0xC0) == 0x80) --len;   // do not split a UTF-8 character
         memcpy(out + len, "...", 4);
         if (Gfx::textWidth(font, out) <= maxWidth) return;
     }
 }
 
-// Parrafo con saltos de linea por palabras; como mucho `maxLines`. Devuelve la y de debajo.
+// Paragraph wrapped at words; at most `maxLines`. Returns the y below it.
 float wrap(Gfx::Font font, const char* text, float x, float y, float width, int maxLines, unsigned long color)
 {
     const float lineH = Gfx::lineHeight(font);
@@ -501,10 +488,8 @@ std::string shortRegion(const std::string& region)
     return out;
 }
 
-// --- arte del juego elegido -------------------------------------------------------------
-
-// Lo llama la vista cada fotograma con el juego elegido; pide el arte cuando
-// la eleccion lleva quieta un momento (al bajar rapido no se pide cada fila).
+// Called by the view each frame with the selected game; requests the art once
+// the selection has been still for a moment (scrolling fast does not request each row).
 void chooseArt(Ui& ui, const ArtIndex::Entry* entry, DWORD now)
 {
     if (entry != ui.selectedArt) {
@@ -528,7 +513,7 @@ void adoptArt(Ui& ui)
                 Gfx::createImage(px.rgba, px.width, px.height, &ui.cover, 512);
                 ui.coverFor = px.entry;
             } else {
-                // La de antes se desvanece; la nueva aparece encima.
+                // The old one fades out; the new one appears on top.
                 Gfx::freeImage(&ui.fading.image);
                 ui.fading = ui.background;
                 ui.background = Layer();
@@ -542,7 +527,7 @@ void adoptArt(Ui& ui)
 
 void animateBackground(Ui& ui, float dt)
 {
-    const float speed = dt * 4;   // ~0,25 s
+    const float speed = dt * 4;   // ~0.25 s
     const bool current = ui.background.entry && ui.background.entry == ui.selectedArt;
     ui.background.alpha += current ? speed : -speed;
     ui.background.alpha = ui.background.alpha < 0 ? 0 : ui.background.alpha > 1 ? 1 : ui.background.alpha;
@@ -556,7 +541,7 @@ void animateBackground(Ui& ui, float dt)
 void drawLayer(const Layer& layer)
 {
     if (!layer.image.texture || layer.alpha <= 0) return;
-    // Recortado a 4:3 y oscurecido para que se lea la lista.
+    // Cropped to 4:3 and darkened so the list stays readable.
     const float aspect = float(layer.image.width) / layer.image.height;
     const float keep = aspect > 4.0f / 3.0f ? (4.0f / 3.0f) / aspect : 1, u0 = (1 - keep) / 2;
     Gfx::image(layer.image, 0, 0, Gfx::kWidth, Gfx::kHeight, Gfx::alpha(0xFF5A5A5A, layer.alpha), u0, 0, u0 + keep, 1);
@@ -572,7 +557,7 @@ void drawBackground(const Ui& ui)
         Gfx::rect(0, 0, Gfx::kWidth, Gfx::kHeight, 0x40000000, 0xD0000000);
 }
 
-// Portada y datos del juego a la derecha.
+// Cover and game details on the right.
 void drawDetails(const Ui& ui, float top, const char* title, const char* region, const char* sizeText,
                  const ArtIndex::Entry* art)
 {
@@ -581,7 +566,7 @@ void drawDetails(const Ui& ui, float top, const char* title, const char* region,
     if (ui.cover.texture && ui.coverFor == art && art) {
         Gfx::image(ui.cover, x, top, kCoverW, kCoverH);
     } else {
-        // Sin portada (todavia o nunca): una tapa con el nombre.
+        // No cover (yet or ever): a box with the name.
         Gfx::rect(x, top, kCoverW, kCoverH, 0xFF1C3A22, 0xFF0B160D);
         wrap(Gfx::kLabel, title, x + 10, top + 14, kCoverW - 20, 5, 0xC0FFFFFF);
         if (art && art->thumbnail[0])
@@ -627,8 +612,6 @@ void moveCursor(Cursor& c, unsigned pressed, int count, int visible)
     if (c.scroll > count - visible) c.scroll = count - visible > 0 ? count - visible : 0;
 }
 
-// --- cabecera y pie -----------------------------------------------------------------------
-
 void drawHeader(const Ui& ui)
 {
     const float w = Gfx::text(Gfx::kTitle, "Classic Xbox Store", kMargin, 14, kText);
@@ -639,7 +622,7 @@ void drawHeader(const Ui& ui)
                                                                             : tr(Msg::SectionNetwork);
     Gfx::text(Gfx::kBody, section, kMargin + w + 14, 22, kGreen);
 
-    // Red y archive.org, a la derecha, como la temperatura en PKGi.
+    // Network and archive.org on the right, like the temperature in PKGi.
     char line[160];
     unsigned long color = kTextDim;
     if (g_net == NetState::Starting || g_archive == ArchiveState::Waiting) {
@@ -659,10 +642,10 @@ void drawHeader(const Ui& ui)
     rule(kRuleTop);
 }
 
-// Boton del mando: circulo pequeño de color con la letra, y lo que hace.
+// Controller button: a small colored circle with the letter, and its action.
 float hint(float x, float y, const char* button, unsigned long color, const char* action)
 {
-    // Un circulo para A, B, X, Y; una pastilla mas ancha para "Back" o "Start".
+    // A circle for A, B, X, Y; a wider pill for "Back" or "Start".
     const float cy = y + Gfx::lineHeight(Gfx::kBody) / 2;
     const float textW = Gfx::textWidth(Gfx::kSmall, button);
     const float w = textW + 10 > 16 ? textW + 10 : 16;
@@ -712,7 +695,7 @@ void drawFooter(const Ui& ui, const char* left)
     }
     x = hint(x, y, "Back", 0xFF707070, tr(Msg::HintExit));
 
-    // Espacio libre de cada unidad que existe.
+    // Free space of each present drive.
     char space[96] = "";
     if (g_drivesReady) {
         const Drives::Drive* d = Drives::drives();
@@ -725,12 +708,10 @@ void drawFooter(const Ui& ui, const char* left)
             strcat(space, part);
         }
     }
-    // Solo si cabe: los botones van primero.
+    // Only if it fits: the buttons come first.
     if (x + Gfx::textWidth(Gfx::kSmall, space) < Gfx::kWidth - kMargin)
         Gfx::textRight(Gfx::kSmall, space, Gfx::kWidth - kMargin, y + 2, kTextDim);
 }
-
-// --- vista Tienda ----------------------------------------------------------------------
 
 void syncCatalog(Ui& ui)
 {
@@ -800,8 +781,6 @@ void drawStore(Ui& ui, DWORD now)
     drawDetails(ui, kListTopStore, g.title.c_str(), g.region.c_str(), size, g.art);
 }
 
-// --- vista Instalados ----------------------------------------------------------------
-
 const int kInstalledRows = 15;
 
 void drawInstalled(Ui& ui, DWORD now)
@@ -820,8 +799,8 @@ void drawInstalled(Ui& ui, DWORD now)
                   kTextDim);
         return;
     }
-    // Filas de la lista: un titulo antes de los juegos y otro antes de las
-    // aplicaciones (vienen ordenados: primero juegos, luego apps).
+    // List rows: a header before the games and another before the
+    // applications (sorted: games first, then apps).
     const int kGamesHeader = -1, kAppsHeader = -2;
     std::vector<int> rows;
     int gameCount = 0, appCount = 0, selectedRow = 0;
@@ -833,7 +812,7 @@ void drawInstalled(Ui& ui, DWORD now)
         rows.push_back(i);
     }
     const int rowCount = static_cast<int>(rows.size());
-    // Que se vea la fila elegida (y, si cabe, su titulo encima).
+    // Keep the selected row visible (and its header above, if it fits).
     int& scroll = ui.installedRowScroll;
     if (selectedRow - 1 < scroll) scroll = selectedRow > 0 && rows[selectedRow - 1] < 0 ? selectedRow - 1 : selectedRow;
     if (selectedRow >= scroll + kInstalledRows) scroll = selectedRow - kInstalledRows + 1;
@@ -844,7 +823,7 @@ void drawInstalled(Ui& ui, DWORD now)
         const int row = rows[scroll + i];
         const float y = kListTopInstalled + i * kRowHeight;
         if (row < 0) {
-            // Titulo de la seccion, con una linea fina hasta el borde.
+            // Section header, with a thin line to the edge.
             char label[48];
             _snprintf(label, sizeof(label), "%s  (%d)", row == kGamesHeader ? tr(Msg::GamesHeader) : tr(Msg::ApplicationsHeader),
                       row == kGamesHeader ? gameCount : appCount);
@@ -864,7 +843,7 @@ void drawInstalled(Ui& ui, DWORD now)
     }
     drawScrollbar(kListTopInstalled, kInstalledRows, rowCount, scroll);
 
-    // La carpeta suele llamarse como el ZIP: asi se encuentra su arte.
+    // The folder is usually named like the ZIP, so its art can be found.
     const Drives::Game& g = games[ui.installed.selected];
     const ArtIndex::Entry* art = ArtIndex::find(g.name);
     chooseArt(ui, art, now);
@@ -876,10 +855,8 @@ void drawInstalled(Ui& ui, DWORD now)
     drawDetails(ui, kListTopInstalled, title.c_str(), paren ? paren + 1 : "", where, art);
 }
 
-// --- vista Red -----------------------------------------------------------------------
-
-// Ultimas lineas importantes del registro (T:\cxs_log.txt) desde `y` hasta el pie.
-// Las de cada peticion web (http: GET, cifrado...) se quedan solo en el archivo.
+// Last relevant log lines (T:\cxs_log.txt) from `y` down to the footer.
+// Lines for each web request (http: GET, TLS...) stay in the file only.
 void drawRecentLog(float y)
 {
     char lines[16][128];
@@ -899,7 +876,7 @@ void drawRecentLog(float y)
     }
 }
 
-// Proxy guardado, en la linea del titulo de la vista Red.
+// Stored proxy, on the title line of the Network view.
 void drawProxyStatus(float y)
 {
     char line[96];
@@ -912,7 +889,7 @@ void drawProxyStatus(float y)
     Gfx::textRight(Gfx::kSmall, line, Gfx::kWidth - kMargin - 8, y, Settings::proxyOn() ? kGreen : kTextDim);
 }
 
-// Resultado de buscar proxies (Y). Devuelve la y de debajo.
+// Result of the proxy search (Y). Returns the y below it.
 float drawRoute()
 {
     const float textY = (kRowHeight - Gfx::lineHeight(Gfx::kBody)) / 2;
@@ -921,7 +898,7 @@ float drawRoute()
     drawProxyStatus(top + textY + 2);
     float y = top + kRowHeight + 4;
     if (Route::state() == Route::State::Idle) {
-        // Sin buscar todavia en esta sesion: la lista guardada.
+        // Not searched yet in this session: the stored list.
         if (Settings::proxyCount() == 0) {
             Gfx::text(Gfx::kBody, tr(Msg::NoSavedProxies), kMargin + 8, y + textY, kTextDim);
             return y + kRowHeight + 8;
@@ -984,8 +961,6 @@ float drawProbes()
     return top + (count + 1) * kRowHeight + 12;
 }
 
-// --- vista Cuenta (Start) ---------------------------------------------------------------
-
 void drawAccount(const Ui& ui)
 {
     const float x = kMargin + 8;
@@ -1026,9 +1001,7 @@ void drawAccount(const Ui& ui)
     if (ui.accountStep > 0) ui.keyboard.draw();
 }
 
-// --- instalar: confirmacion y pantalla de descarga -------------------------------------
-
-// Unidad con mas espacio libre (las que existen), para proponerla.
+// Drive with the most free space (among those present), to suggest it.
 char bestDrive()
 {
     char best = 'E';
@@ -1043,7 +1016,7 @@ char bestDrive()
     return best;
 }
 
-// Siguiente unidad presente, hacia delante o atras.
+// Next present drive, forward or backward.
 char cycleDrive(char current, int step)
 {
     if (!g_drivesReady) return current;
@@ -1163,14 +1136,14 @@ void drawInstall(Ui& ui, const Installer::Progress& p, DWORD now)
     y = wrap(Gfx::kBody, p.text, x, y, w, 4, color) + 10;
 
     if (working) {
-        // Barra de progreso.
+        // Progress bar.
         const float fraction = p.total > 0 ? float(double(p.done) / double(p.total)) : 0;
         Gfx::roundRect(x, y, w, 10, 5, 0x30FFFFFF, 0x20FFFFFF);
         if (p.total > 0) {
             Gfx::roundRect(x, y, w * (fraction < 1 ? fraction : 1) < 10 ? 10 : w * (fraction < 1 ? fraction : 1), 10, 5,
                            0xFF8BEB6B, 0xFF1E7E1E);
         } else {
-            // Sin total todavia: un trozo que va y viene.
+            // No total yet: a block that moves back and forth.
             const float t = (now % 1600) / 1600.0f, pos = t < 0.5f ? t * 2 : 2 - t * 2;
             Gfx::roundRect(x + (w - 60) * pos, y, 60, 10, 5, 0xFF8BEB6B, 0xFF1E7E1E);
         }
@@ -1212,7 +1185,7 @@ void drawInstall(Ui& ui, const Installer::Progress& p, DWORD now)
     }
     if (p.folder[0]) Gfx::text(Gfx::kSmall, p.folder, x, coverY + coverH - 18, kTextFaint);
 
-    // Ultimas lineas del registro: si algo se atasca, se ve aqui mismo.
+    // Last log lines: if something stalls, it shows here.
     char lines[3][128];
     const int n = Log::recent(lines, 3);
     for (int i = 0; i < n; ++i) {
@@ -1231,8 +1204,6 @@ void drawInstall(Ui& ui, const Installer::Progress& p, DWORD now)
         hint(hx, hy, "B", 0xFFD03A3A, tr(Msg::No));
     }
 }
-
-// --- todo junto ------------------------------------------------------------------------
 
 void draw(Ui& ui, DWORD now)
 {
@@ -1279,9 +1250,9 @@ void draw(Ui& ui, DWORD now)
     left[sizeof(left) - 1] = 0;
     if (Log::crashText()[0]) _snprintf(left, sizeof(left), "%s", Log::crashText());
     drawFooter(ui, left);
-    if (ui.view == View::Account) drawAccount(ui);   // encima del pie: el teclado tapa la pantalla
+    if (ui.view == View::Account) drawAccount(ui);   // above the footer: the keyboard covers the screen
     if (ui.toast[0] && static_cast<long>(ui.toastUntil - now) > 0) {
-        // Aviso centrado encima del pie.
+        // Notice centered above the footer.
         const float w = Gfx::textWidth(Gfx::kBody, ui.toast) + 32;
         const float x = (Gfx::kWidth - w) / 2, y = kRuleBottom - 44;
         Gfx::roundRect(x, y, w, 32, 16, 0xF0204A26, 0xF0102814);
@@ -1312,7 +1283,7 @@ void __cdecl main()
         const float dt = (now - lastTick) / 1000.0f;
         lastTick = now;
 
-        // Flechas y gatillos se repiten si se mantienen.
+        // Arrows and triggers repeat while held.
         const unsigned held = readButtons();
         unsigned pressed = held & ~previous;
         const unsigned repeating = held & (kUp | kDown | kLeft | kRight | kPageUp | kPageDown);
@@ -1325,8 +1296,8 @@ void __cdecl main()
         previous = held;
 
         const Installer::Progress progress = Installer::progress();
-        // Proxies activos y la lista tiene horas: renovarla en segundo plano (nunca
-        // durante una descarga, para no quitarle red). Se mira cada minuto.
+        // Proxies on and the list is hours old: renew it in the background (never
+        // during a download, so it takes no bandwidth). Checked every minute.
         static DWORD proxyCheckAt = 0;
         if (g_drivesReady && now - proxyCheckAt > 60000 && progress.phase == Installer::Phase::Idle &&
             Route::state() != Route::State::Searching) {
@@ -1336,14 +1307,14 @@ void __cdecl main()
                 Route::startSearch();
             }
         }
-        // Al arrancar (con los discos ya leidos): ¿quedo una descarga a medias?
+        // At startup (with the drives read): is there an unfinished download?
         if (!ui.resumeChecked && g_drivesReady && progress.phase == Installer::Phase::Idle) {
             ui.resumeChecked = true;
             ui.resumePrompt = Installer::pending(ui.resumeInfo);
             if (ui.resumePrompt) chooseArt(ui, ui.resumeInfo.art, now);
         }
         if (progress.phase != Installer::Phase::Idle) {
-            // Pantalla de instalacion: solo cancelar o volver.
+            // Install screen: only cancel or go back.
             const bool working = progress.phase == Installer::Phase::Starting ||
                                  progress.phase == Installer::Phase::Downloading ||
                                  progress.phase == Installer::Phase::Installing;
@@ -1374,7 +1345,7 @@ void __cdecl main()
             pressed = 0;
         } else if (ui.view == View::Account) {
             if (ui.accountStep > 0) {
-                // Teclado: correo (1) y luego contraseña (2).
+                // Keyboard: email (1), then password (2).
                 unsigned keys = 0;
                 if (pressed & kUp) keys |= Keyboard::kUp;
                 if (pressed & kDown) keys |= Keyboard::kDown;
@@ -1395,7 +1366,7 @@ void __cdecl main()
                     ui.accountStep = 2;
                 } else if (r == Keyboard::Result::Accepted) {
                     Session::startLogin(ui.loginEmail.c_str(), ui.keyboard.text().c_str());
-                    ui.keyboard.open("", "", true);   // no dejar la contraseña en memoria
+                    ui.keyboard.open("", "", true);   // do not keep the password in memory
                     ui.accountStep = 0;
                 }
             } else {
@@ -1404,12 +1375,12 @@ void __cdecl main()
                     ui.accountStep = 1;
                 }
                 if ((pressed & kX) && Session::source() == Session::Source::Console) Session::logout();
-                if (pressed & kY) Settings::setLanguage(Lang::next(Lang::current()));   // se guarda
+                if (pressed & kY) Settings::setLanguage(Lang::next(Lang::current()));   // stored
                 if (pressed & (kB | kStart)) ui.view = ui.beforeAccount;
             }
             pressed = 0;
         } else if (ui.confirm) {
-            if (pressed & kStart) {   // sin sesion: iniciarla desde aqui
+            if (pressed & kStart) {   // no session: sign in from here
                 ui.confirm = false;
                 ui.beforeAccount = ui.view;
                 ui.view = View::Account;
@@ -1418,7 +1389,7 @@ void __cdecl main()
             if (pressed & kLeft) ui.confirmDrive = cycleDrive(ui.confirmDrive, -1);
             if (pressed & kRight) ui.confirmDrive = cycleDrive(ui.confirmDrive, 1);
             if (pressed & kA) {
-                Session::reload();   // por si se acaba de copiar ia_session.json
+                Session::reload();   // in case ia_session.json was just copied
                 Installer::start(ui.confirmGame, ui.confirmDrive);
                 ui.confirm = false;
             }
@@ -1443,7 +1414,7 @@ void __cdecl main()
             const Drives::Game* games = g_drivesReady ? Drives::games(&count) : nullptr;
             moveCursor(ui.installed, pressed, count, kInstalledRows);
             if ((pressed & kA) && games && ui.installed.selected < count) {
-                // Abrir el juego: su default.xbe, como el panel.
+                // Open the game: its default.xbe, as the dashboard does.
                 const Drives::Game& g = games[ui.installed.selected];
                 char xbe[160];
                 _snprintf(xbe, sizeof(xbe), "%s\\%s\\default.xbe", g.folder, g.name);
@@ -1455,8 +1426,8 @@ void __cdecl main()
                 Gfx::textCenter(Gfx::kBody, tr(Msg::Opening), Gfx::kWidth / 2.0f, 250, kTextDim);
                 Gfx::endFrame();
                 Gfx::persist();
-                // XLaunchNewImage solo admite rutas en D:: se apunta D: a la carpeta del
-                // juego (como hacen los paneles) y se lanza su default.xbe.
+                // XLaunchNewImage accepts only paths on D:, so D: is mapped to the game
+                // folder (as dashboards do) and its default.xbe is launched.
                 char folder[160];
                 _snprintf(folder, sizeof(folder), "%s\\%s", g.folder, g.name);
                 folder[sizeof(folder) - 1] = 0;
@@ -1467,12 +1438,12 @@ void __cdecl main()
                 } else {
                     Log::write("open: cannot map D: to %s", folder);
                 }
-                // Solo se llega aqui si no arranco. D: vuelve a la carpeta de la tienda.
+                // Reached only if it did not start. D: returns to the store folder.
                 Drives::mount();
                 _snprintf(ui.launchError, sizeof(ui.launchError), tr(Msg::CannotOpen), g.name);
             }
         } else if (ui.view == View::Network && ui.proxyPanel) {
-            // Proxies: todo lo del proxy en un sitio (buscar, activar, desactivar).
+            // Proxies: everything about the proxy in one place (search, turn on, turn off).
             if ((pressed & kA) && Route::state() != Route::State::Searching) Route::startSearch();
             if (pressed & kY) {
                 if (Settings::proxyCount() == 0) {
@@ -1486,7 +1457,7 @@ void __cdecl main()
                 ui.toastUntil = now + 3000;
             }
             if (pressed & kB) ui.proxyPanel = false;
-            if (pressed & kX) ui.proxyPanel = false;   // X tambien sale de Red (abajo)
+            if (pressed & kX) ui.proxyPanel = false;   // X also leaves Network (below)
             pressed &= ~(kA | kY | kB);
         } else if (ui.view == View::Network) {
             if (pressed & kA) startTest();
@@ -1519,11 +1490,11 @@ void __cdecl main()
         if (pressed & kBack) XLaunchNewImage(NULL, NULL);
 
 #if STORE_AUTOTEST
-        // Prueba en xemu sin mando: instala un ZIP servido desde el PC (servidor
-        // con Range en 10.0.2.2:8000), sin depender de archive.org ni de la sesion.
+        // Test in xemu without a controller: installs a ZIP served from the PC (a
+        // server with Range support at 10.0.2.2:8000), independent of archive.org and the session.
         static bool autotestStarted = false;
         if (!autotestStarted && ui.resumeChecked && ui.resumePrompt) {
-            // Quedo una a medias (la vuelta anterior se corto): seguirla.
+            // One was left unfinished (the previous run was cut off): resume it.
             autotestStarted = true;
             ui.resumePrompt = false;
             Installer::resume();

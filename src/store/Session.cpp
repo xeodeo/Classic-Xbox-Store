@@ -30,7 +30,7 @@ volatile Session::Login s_login = Session::Login::Idle;
 char s_loginMessage[160];
 std::string s_loginEmail, s_loginPassword;
 
-// Siguiente cadena JSON a partir de `p` (sin escapes raros: cookies y correos).
+// Next JSON string from `p` (no unusual escapes: cookies and email addresses).
 bool nextString(const char*& p, const char* end, std::string& out)
 {
     while (p < end && *p != '"') {
@@ -45,7 +45,7 @@ bool nextString(const char*& p, const char* end, std::string& out)
     return true;
 }
 
-// "clave": "valor" dentro de `text`. Falso si no esta.
+// "key": "value" inside `text`. False if absent.
 bool stringField(const std::string& text, const char* key, std::string& out)
 {
     const std::string quoted = std::string("\"") + key + "\"";
@@ -58,7 +58,7 @@ bool stringField(const std::string& text, const char* key, std::string& out)
     return nextString(p, end, out);
 }
 
-// Lee el objeto "cookies": {"nombre": "valor", ...} y lo pasa a "a=b; c=d".
+// Reads the "cookies": {"name": "value", ...} object and turns it into "a=b; c=d".
 std::string cookiesFrom(const std::string& text)
 {
     const size_t at = text.find("\"cookies\"");
@@ -82,14 +82,14 @@ void load()
     s_cookie.clear();
     s_source.reset();
     std::vector<unsigned char> bytes;
-    // La de la consola primero: si inicias sesion aqui, manda sobre la copiada del PC.
+    // The console file first: signing in here overrides the copy from the PC.
     if (Files::readAll(kConsolePath, bytes)) s_source = Session::Source::Console;
     else if (Files::readAll(kPcPath, bytes)) s_source = Session::Source::Pc;
     else return;
     const std::string text(bytes.begin(), bytes.end());
     stringField(text, "username", s_user);
     const std::string header = cookiesFrom(text);
-    if (header.find("logged-in-sig=") == std::string::npos) return;   // sin firma no vale
+    if (header.find("logged-in-sig=") == std::string::npos) return;   // not valid without a signature
     s_cookie = "Cookie: " + header + "\r\n";
 }
 
@@ -120,7 +120,7 @@ DWORD WINAPI loginThread(void*)
                                        sizeof(error));
     body.assign(body.size(), '\0');
     if (!ok) {
-        // Con datos que no valen, archive.org responde 401.
+        // With invalid credentials archive.org answers 401.
         Log::write("session: sign-in failed (HTTP %d, %s)", response.status, error);
         setLogin(Session::Login::Failed, response.status == 401 ? tr(Msg::LoginWrongCredentials)
                                                                  : tr(Msg::LoginCannotConnect));
@@ -134,7 +134,7 @@ DWORD WINAPI loginThread(void*)
         setLogin(Session::Login::Failed, tr(Msg::LoginNoSession));
         return 0;
     }
-    // Mismo formato que el ia_session.json de Classic Xbox Loader.
+    // Same format as the ia_session.json of Classic Xbox Loader.
     std::string cookieObject;
     const char* p = reply.c_str() + reply.find("\"cookies\"");
     p = strchr(p, '{');

@@ -62,7 +62,7 @@ void makeDirectories(const char* path)
         if (path[i] == '\\' || path[i] == 0) {
             memcpy(partial, path, i);
             partial[i] = 0;
-            if (i > 2) CreateDirectoryA(partial, NULL);   // "T:" solo, no
+            if (i > 2) CreateDirectoryA(partial, NULL);   // not "T:" alone
         }
     }
 }

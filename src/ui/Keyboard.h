@@ -2,8 +2,8 @@
 
 #include <string>
 
-// Teclado en pantalla para el mando: cruceta para moverse, A escribe, X borra,
-// Y mayusculas, Back enseña u oculta la contraseña, Start acepta, B cancela.
+// On-screen keyboard for the controller: D-pad moves, A types, X deletes,
+// Y toggles shift, Back shows or hides the password, Start accepts, B cancels.
 class Keyboard
 {
 public:

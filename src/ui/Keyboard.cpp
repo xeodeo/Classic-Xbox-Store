@@ -9,7 +9,7 @@
 
 namespace
 {
-// Cuatro filas de 10 teclas; la quinta son las especiales.
+// Four rows of 10 keys; the fifth holds the special keys.
 const char* const kRows[4] = {"1234567890", "qwertyuiop", "asdfghjkl@", "zxcvbnm._-"};
 const char* const kSymbolsShifted[4] = {"!#$%&*()+=", "QWERTYUIOP", "ASDFGHJKL@", "ZXCVBNM,?/"};
 const int kColumns = 10;
@@ -42,7 +42,7 @@ Keyboard::Result Keyboard::handle(unsigned pressed)
     if (pressed & kUp) m_row = (m_row + rows - 1) % rows;
     if (pressed & kDown) m_row = (m_row + 1) % rows;
     if (pressed & (kUp | kDown)) {
-        // Al entrar o salir de la fila especial, conservar mas o menos la posicion.
+        // Entering or leaving the special row keeps roughly the same position.
         const int newColumns = m_row == 4 ? kSpecialCount : kColumns;
         if (columnsInRow != newColumns)
             m_column = columnsInRow == kColumns ? m_column * kSpecialCount / kColumns
@@ -81,7 +81,7 @@ void Keyboard::draw() const
     Gfx::rect(0, 0, Gfx::kWidth, Gfx::kHeight, 0xF0040A05, 0xF0040A05);
     Gfx::text(Gfx::kLabel, m_title.c_str(), x0, y0 - 64, kGreen);
 
-    // Lo escrito (la contraseña con puntos, salvo que se pida verla).
+    // The text typed (the password as dots unless shown).
     std::string shown = m_text;
     if (m_secret && !m_show) shown.assign(m_text.size(), '*');
     shown += "_";
@@ -89,7 +89,7 @@ void Keyboard::draw() const
     Gfx::rect(x0, y0 - 11, width, 1, kGreen, kGreen);
     float textX = x0 + 8;
     const float textW = Gfx::textWidth(Gfx::kBody, shown.c_str());
-    if (textW > width - 16) textX -= textW - (width - 16);   // se ve el final al escribir mucho
+    if (textW > width - 16) textX -= textW - (width - 16);   // long text shows its end
     Gfx::text(Gfx::kBody, shown.c_str(), textX, y0 - 35, kText);
 
     for (int r = 0; r < 4; ++r)

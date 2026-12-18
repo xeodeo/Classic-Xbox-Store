@@ -45,16 +45,16 @@ bool initialize()
         memset(&params, 0, sizeof(params));
         params.cfgSizeOfStruct = sizeof(params);
         params.cfgFlags = XNET_STARTUP_BYPASS_SECURITY;
-        // Por defecto XNet recibe con 16 KB de ventana y 8 paquetes de cola:
-        // con ~150 ms de ida y vuelta eso son ~0,1 MB/s. Para descargar juegos:
-        // TCP de la Xbox no amplia la ventana: 64 KB es lo maximo que se anuncia.
-        params.cfgSockDefaultRecvBufsizeInK = 64;    // ventana por socket (KB)
-        params.cfgEnetReceiveQueueLength = 128;      // paquetes en la cola de la tarjeta
-        params.cfgPrivatePoolSizeInPages = 255;      // memoria de XNet (~1 MB): 8 descargas a la vez
+        // By default XNet receives with a 16 KB window and an 8-packet queue:
+        // at ~150 ms round trip that is ~0.1 MB/s. For game downloads:
+        // the Xbox TCP stack does not scale the window, so 64 KB is the most it advertises.
+        params.cfgSockDefaultRecvBufsizeInK = 64;    // window per socket (KB)
+        params.cfgEnetReceiveQueueLength = 128;      // packets in the network adapter queue
+        params.cfgPrivatePoolSizeInPages = 255;      // XNet memory (~1 MB) for many concurrent downloads
         WSADATA wsa;
         if (XNetStartup(&params) == 0 && WSAStartup(MAKEWORD(2, 2), &wsa) == 0)
         {
-            // Hasta 10 s para la IP (DHCP incluido).
+            // Up to 10 s for the address (DHCP included).
             XNADDR addr;
             for (int i = 0; i < 200 && XNetGetTitleXnAddr(&addr) == XNET_GET_XNADDR_PENDING; ++i)
                 Sleep(50);
@@ -128,7 +128,7 @@ bool xnetLookup(const char* host, unsigned long* address)
     return ok;
 }
 
-// Salta un nombre DNS (etiquetas o puntero comprimido). Devuelve -1 si se sale.
+// Skips a DNS name (labels or a compression pointer). Returns -1 when out of bounds.
 int skipName(const unsigned char* p, int pos, int len)
 {
     while (pos < len)
@@ -143,7 +143,7 @@ int skipName(const unsigned char* p, int pos, int len)
     return -1;
 }
 
-// Pregunta tipo A por UDP al servidor `server` (orden de red), puerto 53.
+// Type A query over UDP to `server` (network byte order), port 53.
 bool udpLookup(unsigned long server, const char* host, unsigned long* address)
 {
     unsigned char packet[300];
@@ -151,7 +151,7 @@ bool udpLookup(unsigned long server, const char* host, unsigned long* address)
     int n = 0;
     packet[n++] = id >> 8;
     packet[n++] = id & 0xFF;
-    packet[n++] = 0x01;   // recursion deseada
+    packet[n++] = 0x01;   // recursion desired
     packet[n++] = 0x00;
     const unsigned char counts[8] = {0, 1, 0, 0, 0, 0, 0, 0};
     memcpy(packet + n, counts, 8);
@@ -168,8 +168,8 @@ bool udpLookup(unsigned long server, const char* host, unsigned long* address)
         label += size + (dot ? 1 : 0);
     }
     packet[n++] = 0;
-    packet[n++] = 0; packet[n++] = 1;   // tipo A
-    packet[n++] = 0; packet[n++] = 1;   // clase IN
+    packet[n++] = 0; packet[n++] = 1;   // type A
+    packet[n++] = 0; packet[n++] = 1;   // class IN
 
     const SOCKET s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
     if (s == INVALID_SOCKET)
@@ -224,8 +224,8 @@ bool udpLookup(unsigned long server, const char* host, unsigned long* address)
 
 namespace
 {
-// Direcciones ya resueltas: cada conexion (portadas, listas, descarga) volvia
-// a preguntar, y con el DNS de la consola caido eso eran 5 s cada vez.
+// Resolved addresses: without this cache every connection (covers, lists,
+// download) asks again, and with the console DNS down each lookup takes 5 s.
 struct CachedHost
 {
     char host[96];
@@ -235,7 +235,7 @@ struct CachedHost
 CachedHost s_hosts[24];
 int s_hostCount;
 volatile LONG s_dnsLock;
-// El DNS de la Xbox fallo y uno publico respondio: no volver a esperarlo.
+// The Xbox DNS failed and a public one answered: do not wait for it again.
 bool s_xnetDnsBroken;
 
 void dnsLock()
@@ -296,8 +296,8 @@ bool resolveIPv4(const char* host, unsigned long* address, const char** via)
         remember(host, *address, "Xbox");
         return true;
     }
-    // El DNS de la Xbox no respondio (sin DNS configurado en el panel, o el
-    // del router no contesta): preguntar a DNS publicos.
+    // The Xbox DNS did not answer (no DNS set in the dashboard, or the router's
+    // does not respond): ask public DNS servers.
     static const char* const kPublic[] = {"1.1.1.1", "8.8.8.8"};
     for (const char* server : kPublic)
         if (udpLookup(inet_addr(server), host, address))
@@ -324,16 +324,16 @@ intptr_t tcpConnect(unsigned long address, int port, int timeoutMs, bool blockin
 {
     if (blocking)
         return connectOnce(address, port, timeoutMs, true);
-    // A veces el primer paquete de conexion se pierde y la respuesta tarda
-    // segundos (medido: 0,2 s, 1,2 s, 5 s al mismo servidor). Mejor varios
-    // intentos cortos que uno largo.
+    // The first connection packet is sometimes lost and the answer takes
+    // seconds (measured: 0.2 s, 1.2 s, 5 s to the same server). Several short
+    // attempts work better than one long one.
     const int attempts = 4;
     const int perAttempt = timeoutMs / attempts > 1500 ? timeoutMs / attempts : 1500;
     intptr_t s = kInvalidSocket;
     for (int i = 0; i < attempts && s == kInvalidSocket; ++i)
     {
         s = connectOnce(address, port, perAttempt, false);
-        // Rechazada o sin ruta no se arregla reintentando.
+        // Refused or no route does not improve with retries.
         const int error = WSAGetLastError();
         if (s == kInvalidSocket && error != WSAETIMEDOUT)
             break;
@@ -358,10 +358,10 @@ intptr_t connectOnce(unsigned long address, int port, int timeoutMs, bool blocki
     target.sin_port = htons(static_cast<u_short>(port));
     target.sin_addr.s_addr = address;
 
-    // Ventana de recepcion grande: con la de XNet por defecto (pocos KB) y
-    // ~150 ms de ida y vuelta a archive.org, la descarga no pasa de 0,1 MB/s.
-    // Se pide antes de conectar para que la ventana se anuncie desde el inicio.
-    int receiveBuffer = 64 * 1024;   // sin ampliacion de ventana, mas no sirve
+    // Large receive window: with the XNet default (a few KB) and ~150 ms
+    // round trip to archive.org, the download stays under 0.1 MB/s.
+    // Set before connecting so the window is advertised from the start.
+    int receiveBuffer = 64 * 1024;   // without window scaling more is useless
     setsockopt(s, SOL_SOCKET, SO_RCVBUF, reinterpret_cast<const char*>(&receiveBuffer), sizeof(receiveBuffer));
     int sendBuffer = 32 * 1024;
     setsockopt(s, SOL_SOCKET, SO_SNDBUF, reinterpret_cast<const char*>(&sendBuffer), sizeof(sendBuffer));
@@ -380,7 +380,7 @@ intptr_t connectOnce(unsigned long address, int port, int timeoutMs, bool blocki
         return static_cast<intptr_t>(s);
     }
 
-    // Sin bloqueo, para poder limitar la espera de un servidor que no responde.
+    // Non-blocking, to bound the wait for a server that does not answer.
     u_long nonBlocking = 1;
     ioctlsocket(s, FIONBIO, &nonBlocking);
     if (connect(s, reinterpret_cast<const sockaddr*>(&target), sizeof(target)) != 0)
@@ -410,7 +410,7 @@ intptr_t connectOnce(unsigned long address, int port, int timeoutMs, bool blocki
             }
             else if (ready > 0)
             {
-                // XNet no tiene SO_ERROR: un segundo connect() devuelve el error del primero.
+                // XNet has no SO_ERROR: a second connect() returns the error of the first.
                 if (connect(s, reinterpret_cast<const sockaddr*>(&target), sizeof(target)) != 0)
                     error = WSAGetLastError();
             }
@@ -445,7 +445,7 @@ int tcpRecv(intptr_t s, char* buffer, int length)
             WSASetLastError(WSAETIMEDOUT);
             return -1;
         }
-        // Esperar a que llegue algo (despierta en cuanto llega, no tras un Sleep fijo).
+        // Wait for data (wakes as soon as it arrives, not after a fixed Sleep).
         fd_set readable;
         FD_ZERO(&readable);
         FD_SET(static_cast<SOCKET>(s), &readable);

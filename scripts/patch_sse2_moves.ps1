@@ -19,14 +19,14 @@
 #
 # cvttsd2si r32,[ebp+disp] (the UCRT float formatter) has no SSE1 form. It
 # becomes `call stub` + NOPs; the stub, written into the XboxSse2Cave code cave
-# (src/xbox/runtime/XboxP3Math.c), truncates with the x87 unit instead.
+# (src/runtime/XboxP3Math.c), truncates with the x87 unit instead.
 #
 # Loads through movlps keep the upper xmm half instead of zeroing it; the
 # patched code only uses the low 64 bits. Functions that pick an SSE2 path at
 # run time from CPUID (the *_pentium4 libm entry points, memmove/memset, stb's
 # SIMD kernels, ...) are left alone: on the console they are never entered.
 # Remaining SSE2 arithmetic outside those is listed as a warning; the known
-# cases are replaced at source level in src/xbox/runtime/XboxP3Math.c.
+# cases are replaced at source level in src/runtime/XboxP3Math.c.
 param(
     [Parameter(Mandatory = $true)][string]$Path,
     [Parameter(Mandatory = $true)][string]$Map,
@@ -34,7 +34,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 
-# --- Map: function start addresses -> name ----------------------------------
+# Map: function start addresses -> name.
 $addrs = New-Object System.Collections.Generic.List[uint32]
 $names = New-Object System.Collections.Generic.List[string]
 $symRe = [regex]'^\s*[0-9a-f]{4}:[0-9a-f]{8}\s+(\S+)\s+([0-9a-f]{8})\s'
@@ -55,7 +55,7 @@ function Get-FunctionName([uint32]$va) {
 }
 $dispatched = [regex]'pentium4|_filter_x86_sse2|_simd|memmove|memset|memcpy|strchr|strrchr|wcschr|strnlen|wcsnlen|__std_'
 
-# --- PE sections for VA -> file offset --------------------------------------
+# PE sections for VA -> file offset.
 $bytes = [IO.File]::ReadAllBytes($Path)
 $pe = [BitConverter]::ToInt32($bytes, 0x3C)
 $numSections = [BitConverter]::ToUInt16($bytes, $pe + 6)
@@ -78,7 +78,7 @@ function Get-FileOffset([uint32]$va) {
     return -1
 }
 
-# --- Disassemble and patch --------------------------------------------------
+# Disassemble and patch.
 $sse1 = @{}
 'movaps movups movss movlps movhps movhlps movlhps xorps andps andnps orps addss subss mulss divss sqrtss maxss minss addps subps mulps divps sqrtps maxps minps rcpps rsqrtps rcpss rsqrtss cmpps cmpss comiss ucomiss cvtsi2ss cvtss2si cvttss2si shufps unpcklps unpckhps movmskps ldmxcsr stmxcsr movntps'.Split(' ') | ForEach-Object { $sse1[$_] = $true }
 $insRe = [regex]'^\s+([0-9A-F]{8}): (\w+)\s*(.*)$'

@@ -5,9 +5,9 @@
 
 #include "store/ArtIndex.h"
 
-// Catalogo de archive.org por letras (las mismas colecciones que Classic Xbox
-// Loader, core/catalog.py). Cada lista se guarda en T:\cache\lists, asi que
-// se ve al instante y sigue disponible aunque archive.org este caido.
+// archive.org catalog by letter (the same collections as Classic Xbox Loader,
+// core/catalog.py). Each list is stored in T:\cache\lists, so it shows at
+// once and stays available while archive.org is down.
 namespace Catalog
 {
 struct Game
@@ -16,7 +16,7 @@ struct Game
     std::string title;         // "Halo 2"
     std::string region;        // "USA, Europe"
     std::string collection;    // "microsoft_xbox_h"
-    long long size = 0;        // bytes del ZIP
+    long long size = 0;        // ZIP bytes
     const ArtIndex::Entry* art = nullptr;
 };
 
@@ -25,18 +25,18 @@ const char* letterLabel(int index);      // "#", "A" ... "Z"
 
 enum class State { Empty, Loading, Ready, Failed };
 
-// Pide una letra; se carga en un hilo de trabajo (primero la cache, luego la red).
+// Requests a letter; it loads on a worker thread (cache first, then network).
 void request(int letter);
 
-// Sube cada vez que cambia algo de cualquier letra: la pantalla solo copia
-// (snapshot) cuando cambia.
+// Increments on any change to any letter: the UI copies a snapshot only when
+// it changes.
 long version();
 
-// Copia segura de lo cargado. `message` explica un fallo o "de la cache".
+// Safe copy of what is loaded. `message` is the load status for display.
 State snapshot(int letter, std::vector<Game>& games, std::string& message);
 
-// URL de descarga del ZIP (codificada).
+// Download URL of the ZIP (encoded).
 std::string downloadUrl(const Game& game);
-// Codifica un nombre para ponerlo en una URL ("Halo 2 (USA)" -> "Halo%202%20%28USA%29").
+// Encodes a name for a URL ("Halo 2 (USA)" -> "Halo%202%20%28USA%29").
 std::string urlEncode(const std::string& text);
 }

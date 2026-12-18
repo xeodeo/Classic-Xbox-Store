@@ -28,8 +28,8 @@
 extern const unsigned char kRootCerts[];
 extern const unsigned int kRootCerts_size;
 
-// Entropia para mbedTLS (MBEDTLS_ENTROPY_HARDWARE_ALT): el generador de XNet
-// mezclado con el contador de ciclos.
+// Entropy for mbedTLS (MBEDTLS_ENTROPY_HARDWARE_ALT): the XNet generator
+// mixed with the cycle counter.
 extern "C" int mbedtls_hardware_poll(void*, unsigned char* output, size_t length, size_t* produced)
 {
     XNetRandom(output, static_cast<UINT>(length));
@@ -41,8 +41,7 @@ extern "C" int mbedtls_hardware_poll(void*, unsigned char* output, size_t length
 
 namespace
 {
-// --- TLS: estado comun, se prepara una vez -------------------------------------------
-
+// Shared TLS state, set up once.
 volatile LONG s_tlsLock = 0;
 bool s_tlsReady;
 mbedtls_entropy_context s_entropy;
@@ -63,7 +62,7 @@ bool tlsInit(char* error, int errorSize)
         static const unsigned char kPersonal[] = "ClassicXboxStore";
         int ret = mbedtls_ctr_drbg_seed(&s_drbg, mbedtls_entropy_func, &s_entropy, kPersonal, sizeof(kPersonal));
         if (ret == 0)
-            ret = mbedtls_x509_crt_parse(&s_roots, kRootCerts, kRootCerts_size + 1);   // + el 0 final
+            ret = mbedtls_x509_crt_parse(&s_roots, kRootCerts, kRootCerts_size + 1);   // + the trailing 0
         if (ret == 0)
             ret = mbedtls_ssl_config_defaults(&s_config, MBEDTLS_SSL_IS_CLIENT, MBEDTLS_SSL_TRANSPORT_STREAM,
                                               MBEDTLS_SSL_PRESET_DEFAULT);
@@ -100,8 +99,7 @@ int bioRecv(void* context, unsigned char* data, size_t length)
     return got < 0 ? MBEDTLS_ERR_NET_RECV_FAILED : got;
 }
 
-// --- una conexion, cifrada o no ------------------------------------------------------
-
+// One connection, encrypted or not.
 struct Connection
 {
     intptr_t socket = Network::kInvalidSocket;
@@ -119,7 +117,7 @@ struct Connection
             Network::tcpClose(socket);
     }
 
-    // > 0 bytes, 0 fin, < 0 error
+    // > 0 bytes, 0 end, < 0 error
     int read(unsigned char* buffer, int length)
     {
         if (!secure)
@@ -205,7 +203,7 @@ bool parseUrl(const char* url, Url* out)
 char s_proxyHost[64];
 int s_proxyPort;
 
-// "ip:puerto" -> host y puerto. Falso si no vale.
+// "ip:port" -> host and port. False if invalid.
 bool splitHostPort(const char* hostPort, char* host, int hostSize, int* port)
 {
     host[0] = 0;
@@ -223,7 +221,7 @@ bool splitHostPort(const char* hostPort, char* host, int hostSize, int* port)
     return true;
 }
 
-// Tunel por el proxy: CONNECT host:puerto y esperar "200". Devuelve el socket o kInvalidSocket.
+// Tunnel through the proxy: CONNECT host:port and wait for "200". Returns the socket or kInvalidSocket.
 intptr_t connectThroughProxy(const Url& url, const char* proxyHost, int proxyPort)
 {
     unsigned long address = 0;
@@ -237,7 +235,7 @@ intptr_t connectThroughProxy(const Url& url, const char* proxyHost, int proxyPor
     int got = 0;
     if (length > 0 && Network::tcpSend(s, request, length) == length) {
         while (got < static_cast<int>(sizeof(reply)) - 1) {
-            const int n = Network::tcpRecv(s, reply + got, 1);   // de uno en uno: no comerse el saludo TLS
+            const int n = Network::tcpRecv(s, reply + got, 1);   // one byte at a time: do not consume the TLS handshake
             if (n <= 0) break;
             got += n;
             reply[got] = 0;
@@ -252,7 +250,7 @@ intptr_t connectThroughProxy(const Url& url, const char* proxyHost, int proxyPor
     return Network::kInvalidSocket;
 }
 
-// `proxyHost` vacio o nulo: directo. Con proxy, solo para conexiones cifradas.
+// Empty or null `proxyHost`: direct. A proxy is used only for encrypted connections.
 bool open(Connection& c, const Url& url, char* error, int errorSize, const char* proxyHost = nullptr,
           int proxyPort = 0, bool* viaProxy = nullptr)
 {
@@ -266,7 +264,7 @@ bool open(Connection& c, const Url& url, char* error, int errorSize, const char*
                        GetTickCount() - start);
             goto connected;
         }
-        // Si el proxy no responde, directo: la descarga no se corta por su culpa.
+        // If the proxy does not answer, go direct: the download does not fail because of it.
     }
     {
     unsigned long address = 0;
@@ -321,7 +319,7 @@ connected:
     return true;
 }
 
-// Lee la cabecera HTTP. Lo que llegue del cuerpo queda en buffer[*bodyStart, *filled).
+// Reads the HTTP header. Body bytes that arrived with it stay in buffer[*bodyStart, *filled).
 bool readHead(Connection& c, char* buffer, int size, int* filled, int* bodyStart)
 {
     *filled = 0;
@@ -343,7 +341,7 @@ bool readHead(Connection& c, char* buffer, int size, int* filled, int* bodyStart
     }
 }
 
-// Valor de una cabecera (sin distinguir mayusculas). Escribe "" si no esta.
+// Value of a header (case-insensitive). Writes "" if absent.
 void header(const char* head, const char* name, char* out, int size)
 {
     out[0] = 0;
@@ -368,7 +366,7 @@ void header(const char* head, const char* name, char* out, int size)
     }
 }
 
-// Entrega el cuerpo: primero lo que ya vino con la cabecera, luego el resto.
+// Delivers the body: first what came with the header, then the rest.
 struct BodyReader
 {
     Connection& c;
@@ -396,7 +394,7 @@ bool readChunked(BodyReader& body, Http::Sink sink, void* user, char* error, int
     bool ok = false;
     for (;;)
     {
-        // Linea con el tamaño en hexadecimal.
+        // Line with the chunk size in hexadecimal.
         char line[32];
         int n = 0;
         unsigned char ch;
@@ -457,7 +455,7 @@ bool readPlain(BodyReader& body, long long contentLength, Http::Sink sink, void*
             want = static_cast<int>(contentLength - received);
         const int got = body.read(buffer, want);
         if (got == 0 && contentLength < 0)
-            break;   // sin tamaño: el final es el cierre
+            break;   // no length: the end is the close
         if (got <= 0)
         {
             _snprintf(error, errorSize, tr(Msg::ConnectionDropped));
@@ -575,7 +573,7 @@ bool request(const char* method, const char* url, const char* extraHeaders, cons
             _snprintf(error, errorSize, tr(Msg::BadAnswer), target.host);
             return false;
         }
-        head[bodyStart - 2] = 0;   // corta tras la ultima cabecera
+        head[bodyStart - 2] = 0;   // cut after the last header
         int status = 0;
         sscanf(head, "HTTP/%*d.%*d %d", &status);
         response->status = status;
@@ -602,7 +600,7 @@ bool request(const char* method, const char* url, const char* extraHeaders, cons
             else
                 _snprintf(response->finalUrl, sizeof(response->finalUrl), "%s", value);
             response->finalUrl[sizeof(response->finalUrl) - 1] = 0;
-            if (status != 307 && status != 308) {   // tras un POST, la redireccion se pide con GET
+            if (status != 307 && status != 308) {   // after a POST, the redirect is fetched with GET
                 method = "GET";
                 body = nullptr;
                 bodyLength = 0;
@@ -675,7 +673,7 @@ bool postToMemory(const char* url, const char* extraHeaders, const void* body, i
 
 RangeClient::RangeClient()
 {
-    // Por defecto, el proxy forzado de proxy.txt (si lo hay).
+    // Defaults to the proxy forced through Http::setProxy, if any.
     if (s_proxyHost[0]) {
         _snprintf(m_proxyHost, sizeof(m_proxyHost), "%s", s_proxyHost);
         m_proxyPort = s_proxyPort;

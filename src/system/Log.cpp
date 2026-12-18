@@ -1,5 +1,5 @@
-// Registro a archivo y captador de fallos (adaptado de XboxCrashLog de OptiCraft,
-// que manda lo mismo por la red).
+// File log and crash handler (adapted from XboxCrashLog in OptiCraft, which
+// sends the same over the network).
 #include "system/Log.h"
 
 #include "XboxXtl.h"
@@ -39,10 +39,10 @@ void append(const char* text, int length)
     SetFilePointer(f, 0, NULL, FILE_END);
     DWORD written = 0;
     WriteFile(f, text, length, &written, NULL);
-    CloseHandle(f);   // cerrado en cada linea: si la consola se cuelga, lo escrito queda
+    CloseHandle(f);   // closed after each line: if the console hangs, the text is kept
 }
 
-// Direcciones dentro del XBE cargado (base 0x10000); en el .map salen 0x3F0000 mas arriba.
+// Addresses inside the loaded XBE (base 0x10000); the .map shows them 0x3F0000 higher.
 bool looksLikeCode(DWORD value)
 {
     return value >= 0x00011000 && value < 0x00800000;
@@ -73,7 +73,7 @@ void logStackWords(DWORD esp)
 
 [[noreturn]] void park()
 {
-    // El hilo se queda quieto: si era de trabajo, la pantalla sigue y enseña el fallo.
+    // The thread stays parked: if it was a worker, the UI keeps running and shows the failure.
     for (;;) Sleep(1000);
 }
 

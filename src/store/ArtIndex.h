@@ -1,22 +1,22 @@
 #pragma once
 
-// Arte de cada juego en el repositorio de MobCat, por nombre redump
-// (assets/data/artindex.tsv, va dentro del XBE; lo crea scripts/make_art_index.py).
+// Art of each game in the MobCat repository, by redump name
+// (assets/data/artindex.tsv, embedded in the XBE; made by scripts/make_art_index.py).
 namespace ArtIndex
 {
 struct Entry
 {
-    const char* name;        // nombre redump = nombre del ZIP sin .zip
+    const char* name;        // redump name = ZIP name without .zip
     const char* xmid;
     const char* titleId;
-    const char* thumbnail;   // rutas relativas a thumbnail/, background/, icon/; "" si no hay
+    const char* thumbnail;   // paths relative to thumbnail/, background/, icon/; "" if absent
     const char* background;
     const char* icon;
 };
 
-// nullptr si el juego no esta en la base.
+// nullptr if the game is not in the index.
 const Entry* find(const char* redumpName);
 
-// URL completa de un arte ("thumbnail", "background" o "icon") o "" si no hay.
+// Full URL of an art kind ("thumbnail", "background" or "icon"), or "" if absent.
 void url(const char* folder, const char* path, char* out, int size);
 }

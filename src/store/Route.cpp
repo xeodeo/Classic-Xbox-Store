@@ -16,11 +16,11 @@
 
 namespace
 {
-// Medido desde el PC con la ventana de la Xbox (64 KB): directo 3,7 MB/s con 8
-// conexiones, por un proxy cercano 5,2 MB/s. Pero los gratis cambian a diario.
+// Measured from a PC with the Xbox window size (64 KB): direct 3.7 MB/s over 8
+// connections, 5.2 MB/s through a nearby proxy. Free proxies change daily.
 const char kProxyList[] = "https://api.proxyscrape.com/v2/?request=displayproxies&protocol=http&timeout=2000"
                           "&country=CO,BR,MX,PE,EC,PA,CL,AR,VE,CR,GT,DO,US&ssl=yes&anonymity=all";
-// Archivo publico de archive.org (300 MB) para medir: no hace falta sesion.
+// Public archive.org file (300 MB) for the test: no session needed.
 const char kTestFile[] = "https://archive.org/download/pmovie-20hin_20221006/%28B%29PMovie20.mkv";
 const int kProbeBytes = 512 * 1024;
 
@@ -50,8 +50,8 @@ DWORD WINAPI probeThread(void* param)
     unsigned char* buffer = static_cast<unsigned char*>(malloc(kProbeBytes));
     char error[160];
     float speed = 0;
-    // Primero conectar y cifrar (64 KB); se mide la segunda: las descargas
-    // reutilizan la conexion, asi que cuenta la velocidad, no el saludo.
+    // Connect and set up TLS first (64 KB); the second fetch is measured:
+    // downloads reuse the connection, so throughput counts, not the handshake.
     if (buffer && client.fetch(probe->url.c_str(), nullptr, 0, 64 * 1024, buffer, error, sizeof(error)) &&
         (direct || client.connectedViaProxy())) {
         const DWORD begin = GetTickCount();
@@ -70,7 +70,7 @@ DWORD WINAPI probeThread(void* param)
 
 DWORD WINAPI searchThread(void*)
 {
-    // La URL final del archivo de prueba (tras la redireccion de archive.org).
+    // Final URL of the test file (after the archive.org redirect).
     unsigned char* data = nullptr;
     int length = 0;
     Http::Response response;
@@ -113,7 +113,7 @@ DWORD WINAPI searchThread(void*)
             s_results[i].done = true;
         }
     }
-    // Como mucho 20 s: los que no contesten quedan con 0.
+    // At most 20 s: those that do not answer keep 0.
     for (int waited = 0; waited < 200; ++waited) {
         bool all = true;
         {
@@ -126,9 +126,9 @@ DWORD WINAPI searchThread(void*)
 
     Guard guard(s_lock);
     const float direct = s_results[0].speed;
-    // Los que funcionan y no son mucho mas lentos que la directa, el mejor primero.
-    // Los lentos se dejan fuera: un trozo que tarda mucho frena toda la descarga,
-    // porque los trozos se descomprimen en orden.
+    // Those that work and are not much slower than direct, best first.
+    // Slow ones are left out: one slow segment holds back the whole download,
+    // because segments are inflated in order.
     int order[Route::kMaxResults];
     int good = 0;
     for (int i = 1; i < count; ++i) {
@@ -145,8 +145,8 @@ DWORD WINAPI searchThread(void*)
     if (good > 0) {
         const char* list[Settings::kMaxProxies];
         for (int i = 0; i < good; ++i) list[i] = s_results[order[i]].label;
-        // Se guardan sin cambiar si estan activos: por defecto apagados, los
-        // activa el usuario con Y en Proxies.
+        // Stored without changing whether they are on: off by default, the
+        // user turns them on with Y in Proxies.
         const bool on = Settings::proxyOn();
         Settings::setProxies(list, good, on);
         _snprintf(s_message, sizeof(s_message),

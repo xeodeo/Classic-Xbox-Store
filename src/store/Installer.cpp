@@ -21,9 +21,9 @@
 
 namespace
 {
-const long long kPartSize = 0xF0000000LL;        // 3,75 GB: FATX no admite archivos de 4 GB
-const long long kRedumpGameOffset = 0x18300000LL; // particion del juego en una imagen redump
-const long long kHeaderOffset = 0x10000;          // cabecera XDVDFS (sector 32)
+const long long kPartSize = 0xF0000000LL;        // 3.75 GB: FATX does not allow 4 GB files
+const long long kRedumpGameOffset = 0x18300000LL; // game partition in a redump image
+const long long kHeaderOffset = 0x10000;          // XDVDFS header (sector 32)
 const int kSector = 2048;
 const char kMagic[] = "MICROSOFT*XBOX*MEDIA";
 const int kMagicLength = 20;
@@ -72,8 +72,7 @@ void formatGb(long long bytes, char* out, int size)
     out[size - 1] = 0;
 }
 
-// --- trozos de la particion del juego en el disco --------------------------------------
-
+// Game partition parts on disk.
 class Parts
 {
 public:
@@ -97,8 +96,8 @@ public:
         return Files::exists(m_folder);
     }
 
-    // Para seguir una descarga: usa los trozos que ya hay, recortados a `written`
-    // bytes (lo que habia en disco en el ultimo punto de control).
+    // To resume a download: reuses the existing parts, cut to `written`
+    // bytes (what was on disk at the last checkpoint).
     bool openExisting(long long written)
     {
         for (int part = 0; part < kMaxParts; ++part) {
@@ -106,7 +105,7 @@ public:
             char path[128];
             partPath(part, path, sizeof(path));
             if (start >= written) {
-                DeleteFileA(path);   // lo de despues del punto de control sobra
+                DeleteFileA(path);   // data after the checkpoint is not needed
                 continue;
             }
             const long long size = written - start < kPartSize ? written - start : kPartSize;
@@ -122,21 +121,21 @@ public:
                 CloseHandle(h);
                 return false;
             }
-            if (size == kPartSize) CloseHandle(h);   // trozo lleno: no se vuelve a escribir
-            else m_write[part] = h;                  // aqui sigue escribiendo
+            if (size == kPartSize) CloseHandle(h);   // full part: never written again
+            else m_write[part] = h;                  // writing continues here
         }
         m_flushed = written;
         m_accepted = written;
         return true;
     }
 
-    // Bytes ya escritos en disco y legibles con read().
+    // Bytes already on disk and readable with read().
     long long flushed() const { return m_flushed; }
-    // Bytes aceptados (en disco, en cola o en el bufer).
+    // Bytes accepted (on disk, queued or in the buffer).
     long long written() const { return m_accepted; }
 
-    // Copia los datos a un bufer; los bufer llenos los escribe otro hilo, asi
-    // descargar y descomprimir no se paran mientras el disco trabaja.
+    // Copies data into a buffer; full buffers are written by another thread, so
+    // download and inflate do not stop while the disk works.
     bool write(const unsigned char* data, int length)
     {
         while (length > 0) {
@@ -154,8 +153,8 @@ public:
         return true;
     }
 
-    // Obliga a que lo escrito llegue de verdad al disco (no solo a la cache de la
-    // Xbox): un punto de control tiene que sobrevivir a un apagado.
+    // Forces written data to the disk (not only the Xbox cache): a checkpoint
+    // must survive power-off.
     bool sync()
     {
         if (!flush()) return false;
@@ -164,7 +163,7 @@ public:
         return true;
     }
 
-    // Espera a que todo lo aceptado este en disco.
+    // Waits until everything accepted is on disk.
     bool flush()
     {
         if (m_fill > 0 && !queueBuffer()) return false;
@@ -179,7 +178,7 @@ public:
         return !m_failed;
     }
 
-    // Lee de lo ya escrito (offset dentro de la particion del juego).
+    // Reads from data already written (offset within the game partition).
     bool read(long long offset, void* out, int length)
     {
         unsigned char* dst = static_cast<unsigned char*>(out);
@@ -229,7 +228,7 @@ public:
 
 private:
     static const int kBuffer = 512 * 1024;
-    static const int kMaxQueued = 12;   // 6 MB esperando al disco como mucho
+    static const int kMaxQueued = 12;   // at most 6 MB waiting for the disk
 
     struct Pending
     {
@@ -252,16 +251,16 @@ private:
         }
     }
 
-    // Entrega el bufer lleno al hilo escritor (lo arranca la primera vez).
+    // Hands the full buffer to the writer thread (started the first time).
     bool queueBuffer()
     {
         if (!m_writer) {
             m_stop = 0;
             m_wake = CreateEvent(NULL, FALSE, FALSE, NULL);
             m_writer = CreateThread(NULL, 64 * 1024, writerThread, this, 0, NULL);
-            if (!m_writer) return writeNow(m_buffer, m_fill);   // sin hilo: escribir aqui
+            if (!m_writer) return writeNow(m_buffer, m_fill);   // no thread: write here
         }
-        // Si el disco va muy por detras, esperar (no llenar la memoria).
+        // If the disk falls far behind, wait (do not fill memory).
         for (;;) {
             {
                 Guard guard(m_lock);
@@ -322,7 +321,7 @@ private:
             m_flushed += n;
             data += n;
             length -= n;
-            if (m_flushed % kPartSize == 0) {   // trozo lleno
+            if (m_flushed % kPartSize == 0) {   // part full
                 CloseHandle(m_write[part]);
                 m_write[part] = INVALID_HANDLE_VALUE;
             }
@@ -340,7 +339,7 @@ private:
         CloseHandle(m_wake);
         m_writer = NULL;
         m_wake = NULL;
-        for (const Pending& p : m_queue) free(p.data);   // lo que no llego a escribirse (cancelar)
+        for (const Pending& p : m_queue) free(p.data);   // not written (cancel)
         m_queue.clear();
     }
 
@@ -350,7 +349,7 @@ private:
     unsigned char* m_buffer = nullptr;
     int m_fill = 0;
     long long m_accepted = 0;
-    volatile long long m_flushed = 0;   // solo lo cambia el escritor
+    volatile long long m_flushed = 0;   // changed only by the writer
     Lock m_lock;
     std::vector<Pending> m_queue;
     bool m_writing = false;
@@ -360,11 +359,10 @@ private:
     volatile bool m_failed = false;
 };
 
-// --- XDVDFS: el sistema de archivos del disco de Xbox ---------------------------------
-
+// XDVDFS: the Xbox disc file system.
 struct FileEntry
 {
-    std::string path;   // relativa: "media\\sound.xwb"
+    std::string path;   // relative: "media\\sound.xwb"
     unsigned sector;
     unsigned size;
     bool directory;
@@ -386,7 +384,7 @@ struct TreeReader
 {
     Parts& parts;
     std::vector<FileEntry>& files;
-    long long end = 0;      // donde acaba el ultimo dato util
+    long long end = 0;      // end of the last useful data
     int visited = 0;
 
     Parse directory(unsigned sector, unsigned size, const std::string& prefix, int depth)
@@ -401,13 +399,13 @@ struct TreeReader
         return node(table, 0, prefix, depth);
     }
 
-    // Arbol binario: izquierda, el nodo, derecha (desplazamientos en grupos de 4 bytes).
+    // Binary tree: left, the node, right (offsets in units of 4 bytes).
     Parse node(const std::vector<unsigned char>& table, unsigned at, const std::string& prefix, int depth)
     {
         if (++visited > 200000 || at + 14 > table.size()) return Parse::Bad;
         const unsigned char* e = table.data() + at;
         const unsigned left = u16(e), right = u16(e + 2);
-        if (left == 0xFFFF) return Parse::Ok;   // relleno: directorio vacio
+        if (left == 0xFFFF) return Parse::Ok;   // padding: empty directory
         const unsigned sector = u32(e + 4), size = u32(e + 8);
         const unsigned char attributes = e[12], nameLength = e[13];
         if (at + 14 + nameLength > table.size() || nameLength == 0) return Parse::Bad;
@@ -446,61 +444,56 @@ Parse readTree(Parts& parts, std::vector<FileEntry>& files, long long* end)
     return r;
 }
 
-// --- descarga ---------------------------------------------------------------------------
-//
-// Se baja el ZIP (no la ISO de dentro: archive.org la saca muy despacio y no
-// deja reanudarla) y se descomprime aqui con zlib. El ZIP si admite Range, asi
-// que si la conexion se corta se pide desde el byte exacto donde iba y zlib
-// sigue como si nada: su estado esta en memoria.
-
+// The ZIP is downloaded (not the ISO inside it: archive.org extracts that very
+// slowly and does not allow resuming it) and inflated here with zlib. The ZIP
+// supports Range, so after a dropped connection the download continues at the
+// exact byte and zlib carries on: its state is in memory.
 struct Download
 {
     Parts* parts;
     // ZIP
-    long long dataStart = 0;         // donde empiezan los datos comprimidos de la ISO
-    long long consumed = 0;          // bytes comprimidos ya usados
-    long long isoSize = -1;          // tamaño de la ISO (si el ZIP lo dice)
-    bool stored = false;             // ZIP sin comprimir
+    long long dataStart = 0;         // start of the compressed ISO data
+    long long consumed = 0;          // compressed bytes already used
+    long long isoSize = -1;          // ISO size (if the ZIP states it)
+    bool stored = false;             // ZIP without compression
     z_stream zs;
     unsigned char* out = nullptr;
     bool streamEnd = false;
-    std::string dataUrl;             // URL final del ZIP (tras las redirecciones)
-    const volatile LONG* fetchedKB = nullptr;   // KB bajados por las conexiones (velocidad)
+    std::string dataUrl;             // final ZIP URL (after redirects)
+    const volatile LONG* fetchedKB = nullptr;   // KB fetched by the connections (speed)
     // ISO
-    long long position = 0;          // en la ISO entera
-    long long gameOffset = -1;       // donde empieza la particion del juego (-1: aun no se sabe)
-    std::vector<unsigned char> head; // el principio, hasta saber gameOffset
-    long long needed = -1;           // bytes de particion que hacen falta (tras leer el arbol)
+    long long position = 0;          // within the whole ISO
+    long long gameOffset = -1;       // start of the game partition (-1: not known yet)
+    std::vector<unsigned char> head; // the start, until gameOffset is known
+    long long needed = -1;           // partition bytes needed (after reading the tree)
     long long nextParse = 0;
     bool enough = false;
     char error[160] = "";
     std::vector<FileEntry> files;
-    // Avisos
+    // Notices
     DWORD speedTick = 0;
     long long speedBytes = 0;
     float speed = 0;
     DWORD reportTick = 0;
-    // Donde se va el tiempo (ms), para el renglon de medidas.
+    // Where the time goes (ms), for the stats line.
     DWORD startTick = 0;
     DWORD inflateMs = 0;
     DWORD writeMs = 0;
-    DWORD waitMs = 0;          // el que descomprime, esperando trozos de la red
+    DWORD waitMs = 0;          // the inflater waiting for network segments
     DWORD logTick = 0;
-    // Seguir despues
-    unsigned char ring[32768];         // ultimos 32 KB de ISO (ventana de zlib)
+    // Resume
+    unsigned char ring[32768];         // last 32 KB of ISO (the zlib window)
     long long lastCheckpoint = 0;
-    bool networkFailure = false;       // la red fallo: lo descargado se puede seguir
+    bool networkFailure = false;       // the network failed: the download can be resumed
 };
 
 const int kInflateChunk = 256 * 1024;
 
-// --- seguir una descarga a medias -----------------------------------------------------
-//
-// Cada 128 MB de ISO se guarda un punto de control en T:\cxs_resume.bin, en un
-// limite entre bloques deflate (como el ejemplo zran de zlib): donde va el ZIP,
-// los bits sueltos del ultimo byte, donde va la ISO, lo guardado en disco y los
-// ultimos 32 KB de la ISO (el diccionario de zlib). Con eso se puede seguir
-// descomprimiendo desde ahi aunque la consola se haya apagado.
+// Every 128 MB of ISO a checkpoint is stored in T:\cxs_resume.bin, at a
+// deflate block boundary (as in the zlib zran example): the ZIP position, the
+// spare bits of the last byte, the ISO position, the data on disk and the last
+// 32 KB of ISO (the zlib dictionary). That allows inflating to continue from
+// there even after the console was switched off.
 
 const char kResumePath[] = "T:\\cxs_resume.bin";
 const unsigned kResumeMagic = 0x32535843;   // "CXS2"
@@ -518,12 +511,12 @@ struct ResumeState
     char drive;
     char folder[96];
     long long dataStart;
-    long long consumed;          // bytes comprimidos usados (desde dataStart)
-    int bits;                    // bits sin usar del ultimo byte leido (inflatePrime)
-    long long position;          // bytes de ISO producidos
+    long long consumed;          // compressed bytes used (from dataStart)
+    int bits;                    // unused bits of the last byte read (inflatePrime)
+    long long position;          // ISO bytes produced
     long long gameOffset;
-    long long written;           // bytes de particion en los trozos
-    int stage;                   // 0 descargando, 1 ya descargado: solo falta copiar los archivos
+    long long written;           // partition bytes in the parts
+    int stage;                   // 0 downloading, 1 already downloaded: only the file copy is left
     unsigned char window[kWindow];
 };
 
@@ -540,11 +533,11 @@ void deleteResume()
     DeleteFileA(kResumePath);
 }
 
-char s_folder[96];   // carpeta final de la instalacion en curso
+char s_folder[96];   // final folder of the running install
 
 bool feed(Download& d, const unsigned char* data, int length)
 {
-    // La parte que cae dentro de la particion del juego va a los trozos.
+    // The part inside the game partition goes to the parts.
     const long long end = d.position + length;
     if (end > d.gameOffset) {
         const long long skip = d.gameOffset > d.position ? d.gameOffset - d.position : 0;
@@ -560,10 +553,10 @@ bool feed(Download& d, const unsigned char* data, int length)
     return true;
 }
 
-// Bytes de la ISO ya descomprimidos. Falso para parar (error o ya basta).
+// ISO bytes already inflated. False to stop (error or enough data).
 bool iso(Download& d, const unsigned char* data, int length)
 {
-    // Hasta tener la cabecera no se sabe si es redump (con particion de video) o ya un XISO.
+    // Until the header arrives it is unknown whether this is redump (with a video partition) or an XISO.
     if (d.gameOffset < 0) {
         d.head.insert(d.head.end(), data, data + length);
         if (d.head.size() < kHeaderOffset + kMagicLength) return true;
@@ -576,7 +569,7 @@ bool iso(Download& d, const unsigned char* data, int length)
     }
 
     const long long written = d.parts->written();
-    // Cada 64 MB se intenta leer el arbol de archivos: en cuanto se lee, se sabe donde parar.
+    // Every 64 MB a read of the file tree is attempted: once it succeeds, the stop point is known.
     if (d.needed < 0 && written >= d.nextParse && written > kHeaderOffset + kSector) {
         d.nextParse = written + 64LL * 1024 * 1024;
         if (!d.parts->flush()) {
@@ -593,7 +586,7 @@ bool iso(Download& d, const unsigned char* data, int length)
             d.needed = end;
             Log::write("install: file tree read: %d entries, partition needed up to %I64d",
                        static_cast<int>(d.files.size()), d.needed);
-            // Ahora ya se sabe cuanto falta: lo que queda por bajar + el juego instalado.
+            // Now the remainder is known: what is left to fetch plus the installed game.
             long long gameBytes = 0;
             for (const FileEntry& f : d.files)
                 if (!f.directory) gameBytes += f.size;
@@ -607,18 +600,18 @@ bool iso(Download& d, const unsigned char* data, int length)
         }
     }
     if (d.needed > 0 && written >= d.needed) {
-        d.enough = true;   // el resto es relleno
+        d.enough = true;   // the rest is padding
         return false;
     }
     return true;
 }
 
-// Progreso en bytes del ZIP de verdad descargados: los primeros 387 MB de la
-// ISO (la parte de video) no se guardan, y contar solo lo guardado parecia parado.
+// Progress in ZIP bytes actually downloaded: the first 387 MB of the ISO
+// (the video partition) are not stored, so counting only stored data would look stalled.
 void report(Download& d)
 {
     const DWORD now = GetTickCount();
-    // Velocidad: lo que bajan las conexiones, no lo ya descomprimido.
+    // Speed: what the connections fetch, not what is already inflated.
     const long long fetched = d.fetchedKB ? static_cast<long long>(*d.fetchedKB) * 1024 : d.consumed;
     if (!d.speedTick) {
         d.speedTick = now;
@@ -631,7 +624,7 @@ void report(Download& d)
         d.speedBytes = fetched;
     }
     if (now - d.logTick >= 10000) {
-        // Medidas al registro cada 10 s: en la consola se mira por FTP.
+        // Stats to the log every 10 s: read over FTP on the console.
         d.logTick = now;
         const DWORD elapsed = now - d.startTick > 0 ? now - d.startTick : 1;
         Log::write("stats: network %.2f MB/s, fetched %I64d MB, ZIP used %I64d MB, ISO %I64d MB, saved %I64d MB "
@@ -642,8 +635,8 @@ void report(Download& d)
     }
     if (now - d.reportTick < 250) return;
     d.reportTick = now;
-    // Total: el ZIP entero, o, cuando ya se sabe donde parar, una estimacion
-    // con la proporcion comprimido/ISO que llevamos.
+    // Total: the whole ZIP or, once the stop point is known, an estimate from
+    // the compressed/ISO ratio so far.
     long long total = s_game.size > 0 ? s_game.size - d.dataStart : -1;
     if (d.needed > 0 && d.position > 0) {
         const double ratio = double(d.consumed) / double(d.position);
@@ -653,7 +646,7 @@ void report(Download& d)
     setCounters(d.consumed, total, d.speed);
 
     {
-        // Medidas: cuanto del tiempo se va en zlib y en el disco (el resto es red y cifrado).
+        // Stats: how much time goes to zlib and the disk (the rest is network and TLS).
         const DWORD elapsed = now - d.startTick > 0 ? now - d.startTick : 1;
         Guard guard(s_lock);
         _snprintf(s_progress.detail, sizeof(s_progress.detail), tr(Msg::WaitBreakdown),
@@ -673,9 +666,9 @@ void report(Download& d)
         _snprintf(s_progress.text, sizeof(s_progress.text), "%s", text);
 }
 
-// Recibe bytes del ZIP comprimido, en orden: los descomprime y los pasa a iso().
-// Falso para parar (error, ya basta o fin del ZIP).
-// Guarda lo producido en la ventana circular de 32 KB (antes de que iso() avance position).
+// Receives compressed ZIP bytes in order: inflates them and passes them to iso().
+// False to stop (error, enough data or end of ZIP).
+// Stores the output in the 32 KB ring buffer (before iso() advances position).
 void remember(Download& d, const unsigned char* data, int length)
 {
     if (length >= kWindow) {
@@ -689,7 +682,7 @@ void remember(Download& d, const unsigned char* data, int length)
     memcpy(d.ring, data + first, length - first);
 }
 
-// Punto de control: todo lo producido ya en disco y el estado de zlib en T:\.
+// Checkpoint: everything produced is on disk and the zlib state is in T:\.
 void checkpoint(Download& d)
 {
     d.lastCheckpoint = d.position;
@@ -734,7 +727,7 @@ bool consume(Download& d, const unsigned char* data, int length)
         d.zs.avail_out = kInflateChunk;
         const uInt before = d.zs.avail_in;
         const DWORD t = GetTickCount();
-        // Z_BLOCK: para en cada limite entre bloques, donde se pueden poner puntos de control.
+        // Z_BLOCK: stops at each block boundary, where checkpoints can be taken.
         const int ret = inflate(&d.zs, Z_BLOCK);
         d.inflateMs += GetTickCount() - t;
         d.consumed += before - d.zs.avail_in;
@@ -751,15 +744,15 @@ bool consume(Download& d, const unsigned char* data, int length)
             _snprintf(d.error, sizeof(d.error), tr(Msg::ZipDamaged), ret);
             return false;
         } else if (before == d.zs.avail_in && produced == 0) {
-            break;   // zlib no avanza con esto: espera mas datos
+            break;   // zlib makes no progress with this: wait for more data
         }
     }
     report(d);
     return !d.streamEnd;
 }
 
-// Lee la cabecera local del ZIP: donde empiezan los datos, como estan y cuanto ocupa la ISO.
-// Guarda tambien la URL final (tras las redirecciones), que es la que piden los trozos.
+// Reads the local ZIP header: where the data starts, how it is stored and the ISO size.
+// Also stores the final URL (after redirects), which the segment requests use.
 bool readZipHeader(const std::string& url, Download& d, char* error, int errorSize)
 {
     std::string headers = Session::cookieHeader();
@@ -782,7 +775,7 @@ bool readZipHeader(const std::string& url, Download& d, char* error, int errorSi
         d.stored = method == 0;
         ok = method == 0 || method == 8;
         if (!ok) _snprintf(error, errorSize, tr(Msg::ZipUnknownMethod), method);
-        // Tamaño de la ISO: en la cabecera o, si no cabe en 32 bits, en el extra ZIP64.
+        // ISO size: in the header or, if it does not fit in 32 bits, in the ZIP64 extra field.
         const unsigned size32 = u32(data + 22);
         if (!(flags & 8) && size32 != 0xFFFFFFFF) d.isoSize = size32;
         const unsigned char* extra = data + 30 + nameLength;
@@ -801,31 +794,29 @@ bool readZipHeader(const std::string& url, Download& d, char* error, int errorSi
     return ok;
 }
 
-// --- descarga en paralelo -------------------------------------------------------------
-//
-// La pila TCP de la Xbox no amplia la ventana: como mucho 64 KB en vuelo por
-// conexion. Con ~0,2 s de ida y vuelta a archive.org eso son ~0,3 MB/s (medido
-// en la consola). Varias conexiones piden trozos seguidos del ZIP a la vez y el
-// hilo del instalador los descomprime en orden.
+// The Xbox TCP stack does not scale the window: at most 64 KB in flight per
+// connection. At ~0.2 s round trip to archive.org that is ~0.3 MB/s (measured
+// on the console). Several connections request consecutive ZIP segments at once
+// and the installer thread inflates them in order.
 
-const int kSegment = 1024 * 1024;   // trozo de cada peticion
-// Medido en la consola: cada conexion da ~0,25 MB/s (ventana de 64 KB) y el que
-// descomprime pasaba el 85-90 % del tiempo esperando a la red con 8. Con 16 se
-// reparte el doble; el disco (3 %) y zlib (<20 %) van sobrados.
-const int kWorkers = 16;            // conexiones a la vez
-const int kMaxAhead = 32;           // trozos como mucho por delante (lo limita la memoria libre)
+const int kSegment = 1024 * 1024;   // size of each request
+// Measured on the console: each connection gives ~0.25 MB/s (64 KB window) and the
+// inflater spent 85-90 % of its time waiting for the network with 8. 16 doubles
+// the share; the disk (3 %) and zlib (<20 %) have room to spare.
+const int kWorkers = 16;            // concurrent connections
+const int kMaxAhead = 32;           // at most this many segments ahead (limited by free memory)
 
 struct Fetcher
 {
-    std::vector<std::string> proxies;   // de los ajustes, el mejor primero (vacio = todas directas)
-    std::string url;          // URL final del ZIP
-    std::string headers;      // la cookie
-    long long base = 0;       // donde empiezan los datos comprimidos
-    long long end = 0;        // donde acaba el ZIP
+    std::vector<std::string> proxies;   // from the settings, best first (empty = all direct)
+    std::string url;          // final ZIP URL
+    std::string headers;      // the cookie
+    long long base = 0;       // start of the compressed data
+    long long end = 0;        // end of the ZIP
     Lock lock;
-    long long next = 0;       // siguiente trozo por repartir
-    long long consumed = 0;   // primer trozo aun sin descomprimir
-    int ahead = 16;           // trozos por delante permitidos (segun la memoria libre)
+    long long next = 0;       // next segment to hand out
+    long long consumed = 0;   // first segment not yet inflated
+    int ahead = 16;           // segments allowed ahead (by free memory)
     unsigned char* data[kMaxAhead] = {};
     int length[kMaxAhead] = {};
     volatile LONG ready[kMaxAhead] = {};
@@ -848,10 +839,10 @@ DWORD WINAPI fetchWorker(void* param)
     const int index = startInfo->index;
     delete startInfo;
     Http::RangeClient client;
-    // Con proxies: las pares van por ellos (repartidas entre la lista), las impares
-    // directas. Se suman las rutas, y si los proxies caen solo se pierde la mitad.
+    // With proxies: even connections use them (spread over the list), odd ones
+    // go direct. The routes add up, and if the proxies fail only half is lost.
     const int proxyCount = static_cast<int>(f.proxies.size());
-    int proxy = -1;   // indice en la lista, o -1 = directa
+    int proxy = -1;   // index in the list, or -1 = direct
     if (proxyCount > 0 && index % 2 == 0) {
         proxy = (index / 2) % proxyCount;
         client.setProxy(f.proxies[proxy].c_str());
@@ -861,10 +852,10 @@ DWORD WINAPI fetchWorker(void* param)
         {
             Guard guard(f.lock);
             if (f.base + f.next * kSegment < f.end && f.next - f.consumed < f.ahead) segment = f.next++;
-            else if (f.base + f.next * kSegment >= f.end) break;   // ya esta todo repartido
+            else if (f.base + f.next * kSegment >= f.end) break;   // everything is handed out
         }
         if (segment < 0) {
-            Sleep(20);   // vamos muy por delante: esperar a que se descomprima
+            Sleep(20);   // far ahead: wait for the inflater
             continue;
         }
         const long long start = f.base + segment * kSegment;
@@ -873,12 +864,12 @@ DWORD WINAPI fetchWorker(void* param)
         bool ok = buffer != nullptr;
         char error[160];
         _snprintf(error, sizeof(error), "%s", tr(Msg::OutOfMemory));
-        // Los fallos por un proxy no gastan los 10 intentos: con varios proxies
-        // muertos, la conexion tiene que llegar a ir directa antes de rendirse.
+        // Proxy failures do not use up the 10 attempts: with several dead proxies
+        // the connection must get to go direct before giving up.
         for (int attempt = 0; ok && !f.stop && !s_cancel;) {
             if (client.fetch(f.url.c_str(), f.headers.c_str(), start, length, buffer, error, sizeof(error))) break;
             if (proxy >= 0) {
-                // El proxy fallo: esta conexion sigue directa (no se arriesga con otro).
+                // The proxy failed: this connection continues direct (no other proxy is tried).
                 Log::write("install: segment %I64d through proxy %s: %s; connection %d continues without proxy", segment,
                            f.proxies[proxy].c_str(), error, index);
                 proxy = -1;
@@ -912,7 +903,7 @@ DWORD WINAPI fetchWorker(void* param)
     return 0;
 }
 
-// Baja y descomprime el juego. Falso si fallo o se cancelo.
+// Downloads and inflates the game. False on failure or cancel.
 bool download(const std::string& url, Download& d, const ResumeState* resume)
 {
     char error[160] = "";
@@ -946,21 +937,21 @@ bool download(const std::string& url, Download& d, const ResumeState* resume)
     Fetcher* f = new Fetcher;
     f->url = d.dataUrl;
     f->headers = Session::cookieHeader();
-    // Al seguir con bits sueltos se pide tambien el byte anterior (para inflatePrime).
+    // Resuming with spare bits also requests the previous byte (for inflatePrime).
     const int primeBits = resume ? resume->bits : 0;
     f->base = d.dataStart + d.consumed - (primeBits ? 1 : 0);
     f->end = s_game.size > 0 ? s_game.size : d.dataStart + 16LL * 1024 * 1024 * 1024;
     d.fetchedKB = &f->fetchedKB;
-    // Trozos por delante: lo que quepa dejando 12 MB libres (64 MB en total en la Xbox).
+    // Segments ahead: as many as fit while leaving 12 MB free (64 MB total on the Xbox).
     MEMORYSTATUS memory;
     GlobalMemoryStatus(&memory);
     const int freeMB = static_cast<int>(memory.dwAvailPhys >> 20);
-    f->ahead = freeMB - 12 - 8;   // 8 MB: bufer del disco, zlib y conexiones
+    f->ahead = freeMB - 12 - 8;   // 8 MB: disk buffer, zlib and connections
     if (f->ahead > kMaxAhead) f->ahead = kMaxAhead;
     if (f->ahead < kWorkers) f->ahead = kWorkers;
     Log::write("install: %d connections, %d KB segments, %d ahead (%d MB free memory), up to byte %I64d",
                kWorkers, kSegment / 1024, f->ahead, freeMB, f->end);
-    // Los proxies se eligen en la vista Red (Y busca, Back activa); aqui solo se usan.
+    // Proxies are chosen in the Network view (A searches, Y turns on); here they are only used.
     if (Settings::proxyOn())
         for (int i = 0; i < Settings::proxyCount(); ++i) f->proxies.push_back(Settings::proxyAt(i));
     {
@@ -985,7 +976,7 @@ bool download(const std::string& url, Download& d, const ResumeState* resume)
     bool ok = false;
     for (long long segment = 0;; ++segment) {
         if (f->base + segment * kSegment >= f->end) {
-            ok = true;   // ZIP entero (si no hubo Z_STREAM_END, el arbol dira si basta)
+            ok = true;   // whole ZIP (without Z_STREAM_END the tree decides whether it is enough)
             break;
         }
         const int slot = static_cast<int>(segment % kMaxAhead);
@@ -995,14 +986,14 @@ bool download(const std::string& url, Download& d, const ResumeState* resume)
             report(d);
         }
         d.waitMs += GetTickCount() - waitStart;
-        if (s_cancel || !f->ready[slot]) break;   // cancelado o los trabajadores fallaron
+        if (s_cancel || !f->ready[slot]) break;   // cancelled, or the workers failed
         unsigned char* buffer = f->data[slot];
         const int length = f->length[slot];
         f->data[slot] = nullptr;
         InterlockedExchange(&f->ready[slot], 0);
         int skip = 0;
         if (segment == 0 && resume) {
-            // Recuperar el estado de zlib: bits sueltos y diccionario (ultimos 32 KB).
+            // Restore the zlib state: spare bits and dictionary (last 32 KB).
             if (primeBits) {
                 inflatePrime(&d.zs, primeBits, buffer[0] >> (8 - primeBits));
                 skip = 1;
@@ -1021,13 +1012,13 @@ bool download(const std::string& url, Download& d, const ResumeState* resume)
         }
     }
 
-    // Parar a los trabajadores (como mucho lo que tarde su peticion en curso).
+    // Stop the workers (at most the time of their current request).
     InterlockedExchange(&f->stop, 1);
     if (!ok && !s_cancel && !d.error[0] && f->error[0]) {
         _snprintf(d.error, sizeof(d.error), "%s", f->error);
         d.networkFailure = true;
     }
-    if (!ok && !s_cancel && !d.error[0]) d.networkFailure = true;   // se interrumpio sin motivo concreto
+    if (!ok && !s_cancel && !d.error[0]) d.networkFailure = true;   // interrupted without a specific cause
     setPhase(Installer::Phase::Downloading, ok ? tr(Msg::FinishingDownload) : tr(Msg::ClosingConnections));
     while (f->running) Sleep(20);
     for (int i = 0; i < kMaxAhead; ++i) free(f->data[i]);
@@ -1043,14 +1034,12 @@ bool download(const std::string& url, Download& d, const ResumeState* resume)
     return ok;
 }
 
-// --- instalacion ---------------------------------------------------------------------
-
-// Nombre valido en FATX: 42 caracteres como mucho y sin simbolos raros.
+// Valid FATX name: at most 42 characters and no unusual symbols.
 std::string folderName(const std::string& title)
 {
     std::string out;
     for (unsigned char c : title) {
-        if (c >= 0x80) continue;   // FATX no admite tildes
+        if (c >= 0x80) continue;   // FATX does not allow accented letters
         if (isalnum(c) || c == ' ' || strchr("!#$%&'()-.@[]^_`{}~", c)) out += static_cast<char>(c);
     }
     while (!out.empty() && (out.back() == ' ' || out.back() == '.')) out.pop_back();
@@ -1059,7 +1048,7 @@ std::string folderName(const std::string& title)
     return out.empty() ? "Game" : out;
 }
 
-// Tamaño de un archivo, o -1 si no existe.
+// Size of a file, or -1 if it does not exist.
 long long fileSize(const char* path)
 {
     HANDLE h = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
@@ -1069,8 +1058,8 @@ long long fileSize(const char* path)
     return size;
 }
 
-// Borra lo copiado de un juego (archivos y carpetas del arbol, de dentro afuera) y
-// su carpeta. Solo se usa con carpetas que creo la tienda en esta instalacion.
+// Deletes what was copied of a game (tree files and folders, innermost first) and
+// its folder. Used only for folders the store created in this install.
 void removeInstalled(const char* folder, const std::vector<FileEntry>& files)
 {
     for (const FileEntry& f : files)
@@ -1087,8 +1076,8 @@ bool isRootXbe(const FileEntry& f)
 
 bool extract(Parts& parts, std::vector<FileEntry> files, const char* folder)
 {
-    // El default.xbe el ultimo: los paneles solo listan una carpeta como juego si
-    // lo tiene, asi que un juego a medias nunca aparece como si estuviera bien.
+    // default.xbe last: dashboards list a folder as a game only if it has one,
+    // so an unfinished game never looks complete.
     std::stable_partition(files.begin(), files.end(), [](const FileEntry& f) { return !isRootXbe(f); });
     long long total = 0;
     for (const FileEntry& f : files)
@@ -1106,8 +1095,8 @@ bool extract(Parts& parts, std::vector<FileEntry> files, const char* folder)
             CreateDirectoryA(path.c_str(), NULL);
             continue;
         }
-        // Al seguir una instalacion cortada: lo que ya esta completo no se copia otra vez
-        // (el default.xbe siempre, por si quedo a medias).
+        // Resuming an interrupted install: files already complete are not copied again
+        // (default.xbe always is, in case it was cut off).
         if (!isRootXbe(f) && fileSize(path.c_str()) == static_cast<long long>(f.size)) {
             done += f.size;
             ++skipped;
@@ -1151,7 +1140,7 @@ bool extract(Parts& parts, std::vector<FileEntry> files, const char* folder)
     }
     if (skipped) Log::write("install: %d files were already copied", skipped);
 
-    // Comprobacion final: cada archivo con el tamaño que dice el disco original.
+    // Final check: each file has the size the original disc states.
     setPhase(Installer::Phase::Installing, tr(Msg::CheckingFiles));
     int bad = 0;
     for (const FileEntry& f : files) {
@@ -1173,7 +1162,7 @@ bool extract(Parts& parts, std::vector<FileEntry> files, const char* folder)
     return true;
 }
 
-ResumeState* s_resume;   // si no es nulo, la instalacion en curso sigue una a medias
+ResumeState* s_resume;   // if not null, the running install resumes an unfinished one
 
 void run()
 {
@@ -1190,7 +1179,7 @@ void run()
     if (s_resume) {
         _snprintf(s_folder, sizeof(s_folder), "%s", s_resume->folder);
     } else {
-        // Carpeta final libre: "F:\Games\Halo 2", o "Halo 2 (2)" si ya existe.
+        // Unused final folder: "F:\Games\Halo 2", or "Halo 2 (2)" if it exists.
         const std::string name = folderName(s_game.title);
         _snprintf(s_folder, sizeof(s_folder), "%s\\%s", games, name.c_str());
         for (int n = 2; Files::exists(s_folder) && n < 100; ++n)
@@ -1227,8 +1216,8 @@ void run()
         Log::write("install: cancelled, cleaned up");
         return;
     }
-    if (!ok) {   // download() ya dejo el motivo
-        // Si fallo la red y hay punto de control, lo descargado se guarda para seguir.
+    if (!ok) {   // download() already set the reason
+        // If the network failed and there is a checkpoint, the download is kept for resuming.
         if (d.networkFailure && Files::exists(kResumePath)) {
             parts.close();
             Installer::Progress text = Installer::progress();
@@ -1242,13 +1231,13 @@ void run()
         }
         return;
     }
-    if (alreadyDownloaded) d.needed = -1;   // el arbol se lee abajo, de los trozos
+    if (alreadyDownloaded) d.needed = -1;   // the tree is read below, from the parts
     if (!parts.flush()) {
         parts.removeAll();
         fail(tr(Msg::DiskWriteFailed));
         return;
     }
-    // Si el arbol aun no se habia podido leer (estaba al final), ahora si.
+    // If the tree could not be read yet (it was at the end), read it now.
     if (d.needed < 0) {
         long long end = 0;
         if (readTree(parts, d.files, &end) != Parse::Ok) {
@@ -1270,7 +1259,7 @@ void run()
         return;
     }
 
-    // Si se corta copiando, al abrir se ofrece seguir: los trozos se quedan hasta el final.
+    // If copying is cut off, resuming is offered at startup: the parts stay until the end.
     {
         ResumeState* st = new ResumeState;
         memset(st, 0, sizeof(*st));
@@ -1293,14 +1282,14 @@ void run()
     const bool installed = extract(parts, d.files, folder);
     if (!installed) {
         if (s_cancel) {
-            // Cancelar a mitad de copiar: no queda nada a medias.
+            // Cancelling during the copy: nothing is left half done.
             Log::write("install: cancelled while copying; deleting partial folder %s", folder);
             removeInstalled(folder, d.files);
             parts.removeAll();
             deleteResume();
             setPhase(Installer::Phase::Cancelled, tr(Msg::CancelledDeleted));
         } else {
-            parts.close();   // fallo copiando: los trozos se quedan para seguir
+            parts.close();   // copy failed: the parts stay for resuming
         }
         return;
     }
@@ -1347,7 +1336,7 @@ bool launch(const Catalog::Game& game, char drive)
     return true;
 }
 
-// Borra los trozos de una descarga a medias y su punto de control.
+// Deletes the parts of an unfinished download and its checkpoint.
 void discardResumeFiles()
 {
     ResumeState* st = new ResumeState;
@@ -1367,7 +1356,7 @@ bool start(const Catalog::Game& game, char drive)
 {
     if (InterlockedCompareExchange(&s_busy, 1, 0) != 0) return false;
     Log::write("install: %s on %c:", game.file.c_str(), drive);
-    discardResumeFiles();   // una descarga nueva sustituye a la que quedo a medias
+    discardResumeFiles();   // a new download replaces the unfinished one
     return launch(game, drive);
 }
 
@@ -1434,7 +1423,7 @@ Progress progress()
 void cleanupLeftovers()
 {
     if (s_busy) return;
-    // Los trozos de una descarga que se puede seguir no se tocan.
+    // Parts of a resumable download are left alone.
     ResumeState* st = new ResumeState;
     const char keep = loadResume(*st) ? st->drive : 0;
     delete st;

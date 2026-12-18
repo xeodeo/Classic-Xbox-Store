@@ -1,6 +1,6 @@
 #pragma once
 
-// Unidades del disco duro (E, F, G) y juegos instalados en ellas.
+// Hard disk drives (E, F, G) and the games installed on them.
 namespace Drives
 {
 struct Drive
@@ -14,32 +14,32 @@ struct Drive
 struct GameFolder
 {
     char path[64];                  // "F:\Games"
-    int count;                      // juegos (subcarpetas con default.xbe)
+    int count;                      // games (subfolders with default.xbe)
 };
 
 struct Game
 {
     char name[48];
     char drive;
-    bool app;                       // esta en una carpeta de aplicaciones (Apps...)
-    char folder[64];                // carpeta que la contiene: "F:\Games"
+    bool app;                       // in an applications folder (Apps...)
+    char folder[64];                // containing folder: "F:\Games"
 };
 
 const int kDriveCount = 3;
 const int kMaxFolders = 16;
 const int kMaxGames = 512;
 
-// XAPI solo monta D:, T:, U: y Z:. Esto enlaza E:, F: y G: a sus particiones.
+// XAPI mounts only D:, T:, U: and Z:. This links E:, F: and G: to their partitions.
 void mount();
 
-// Apunta D: a una carpeta ("F:\\Games\\Halo 2") para lanzar su default.xbe:
-// XLaunchNewImage solo admite rutas dentro de D:. Falso si la unidad no es E, F o G.
+// Maps D: to a folder ("F:\\Games\\Halo 2") to launch its default.xbe:
+// XLaunchNewImage accepts only paths on D:. False if the drive is not E, F or G.
 bool mapDTo(const char* folder);
 
-// Lee el espacio de cada unidad y busca juegos. Tarda un poco (recorre FATX).
+// Reads free space of each drive and finds games. Takes a while (walks FATX).
 void scan();
 
-const Drive* drives();              // kDriveCount entradas
+const Drive* drives();              // kDriveCount entries
 const GameFolder* folders(int* count);
 const Game* games(int* count);
 }

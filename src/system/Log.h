@@ -1,18 +1,18 @@
 #pragma once
 
-// Registro en T:\cxs_log.txt (= E:\TDATA\FFFF4358\cxs_log.txt, se saca por FTP)
-// y captador de fallos: un acceso invalido o una excepcion que escapa de
-// cualquier hilo queda anotado con registros y pila para buscar en el .map.
+// Log in T:\cxs_log.txt (= E:\TDATA\FFFF4358\cxs_log.txt, readable over FTP)
+// and crash handler: an access violation or an exception escaping any thread
+// is logged with registers and stack, to look up in the .map file.
 namespace Log
 {
 void write(const char* format, ...);
 
-// Llamar al principio de main(), en el hilo de la pantalla.
+// Call at the start of main(), on the UI thread.
 void installCrashHandler();
 
-// Ultimas lineas escritas (las mas nuevas al final), para enseñarlas en pantalla.
+// Last lines written (newest last), for display.
 int recent(char lines[][128], int maxLines);
 
-// Texto del fallo de un hilo de trabajo ("" si no hubo): la pantalla lo enseña.
+// Failure text from a worker thread ("" if none); the UI shows it.
 const char* crashText();
 }
