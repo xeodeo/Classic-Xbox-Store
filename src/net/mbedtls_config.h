@@ -7,6 +7,13 @@
 // - Sin entropia de la plataforma: la pone src/net/Tls.cpp (mbedtls_hardware_poll).
 #pragma once
 
+#ifdef XBOX_RXDK
+// RXDK undefines these for C++ but not for C. mbedTLS would take its MinGW
+// and Win32 paths, which need MBEDTLS_PLATFORM_C and <windows.h>.
+#undef _WIN32
+#undef __MINGW32__
+#endif
+
 // Plataforma
 #define MBEDTLS_HAVE_ASM
 #define MBEDTLS_NO_PLATFORM_ENTROPY

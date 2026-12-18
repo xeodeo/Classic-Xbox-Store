@@ -13,7 +13,11 @@
 #include "mbedtls/ssl.h"
 #include "mbedtls/x509_crt.h"
 
+#ifdef XBOX_RXDK
+#include <x86intrin.h>
+#else
 #include <intrin.h>
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>

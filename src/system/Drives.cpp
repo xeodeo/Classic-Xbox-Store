@@ -6,6 +6,11 @@
 #include <stdio.h>
 #include <string.h>
 
+#ifdef XBOX_RXDK
+// RXDK declares the kernel exports; XeImageFileName is ANSI_STRING[1] there.
+typedef ANSI_STRING KernelString;
+#define XBOX_IMAGE_FILE_NAME (XeImageFileName[0])
+#else
 namespace
 {
 // ANSI_STRING del kernel.
@@ -22,6 +27,8 @@ extern "C" __declspec(dllimport) LONG __stdcall IoDeleteSymbolicLink(KernelStrin
 // El XBE que se esta ejecutando, como ruta de dispositivo:
 // "\Device\Harddisk0\Partition1\Apps\ClassicXboxStore\default.xbe".
 extern "C" __declspec(dllimport) KernelString XeImageFileName;
+#define XBOX_IMAGE_FILE_NAME XeImageFileName
+#endif
 
 namespace
 {
@@ -177,7 +184,7 @@ void mount()
     // D: a la carpeta del XBE. Algunos paneles (UnleashX, XBMC...) dejan D: en
     // el lector de DVD, y entonces no se encuentra lo que va junto al
     // default.xbe (ia_session.json). Igual que XboxGameDrive en OptiCraft.
-    const KernelString& image = XeImageFileName;
+    const KernelString& image = XBOX_IMAGE_FILE_NAME;
     if (image.Buffer == nullptr || image.Length == 0) return;
     int slash = -1;
     for (int i = 0; i < image.Length; ++i)

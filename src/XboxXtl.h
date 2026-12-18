@@ -12,6 +12,12 @@
 // XboxCrtShim.cpp defines the renamed functions for any XDK inline helper that
 // still references them.
 
+#ifdef XBOX_RXDK
+// RXDK's headers declare the intrinsics consistently with its libc++.
+// XNet is opt-in there; the XDK's XTL.h includes it.
+#include <xtl.h>
+#include <winsockx.h>
+#else
 #include <intrin.h>
 
 #define _InterlockedCompareExchange XdkInterlockedCompareExchange
@@ -27,3 +33,4 @@
 #undef _InterlockedExchange
 #undef _InterlockedExchangeAdd
 #undef _InterlockedIncrement
+#endif
