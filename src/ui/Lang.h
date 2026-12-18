@@ -1,20 +1,21 @@
 #pragma once
 
-// Idioma de la interfaz: ingles (por defecto), español o portugues.
-//
-// Los textos se escriben en español en el codigo y pasan por tr(), que devuelve
-// la version del idioma elegido (tabla en LangTable.inc, generada desde
-// scripts/translations.py). Si un texto no esta en la tabla, sale tal cual.
+#include "LangMessages.h"   // generated
+
+#include <optional>
+
+// UI language. Texts come from lang/<code>.txt through scripts/make_lang.py.
 namespace Lang
 {
-enum Language { kEnglish, kSpanish, kPortuguese, kCount };
+// Same order as the generated table: English, then the other catalogs by code.
+enum class Language { English, Spanish, Portuguese };
 
 Language current();
 void set(Language language);
-const char* name(Language language);     // "English", "Español", "Português"
-const char* code(Language language);     // "en", "es", "pt" (para los ajustes)
-Language fromCode(const char* code);     // desconocido: ingles
+Language next(Language language);
+const char* name(Language language);   // in that language
+const char* code(Language language);   // catalog name, as stored in the settings
+std::optional<Language> fromCode(const char* code);
 }
 
-// El texto en el idioma actual. `spanish` debe ser el texto exacto del codigo.
-const char* tr(const char* spanish);
+const char* tr(Msg message);

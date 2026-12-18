@@ -25,8 +25,8 @@ OUTPUT_DIR = os.path.join(ROOT_DIR, "assets", "icon")
 # Vector geometry for S in STORE:
 # Crafted to match the exact chamfer angles, stroke weight (6.6), and squircle
 # grammar of the 2001 Xbox wordmark (letters X, B, O, X).
-# Barra arriba, bajada a la izquierda, barra en medio, bajada a la derecha y
-# barra abajo: la version anterior cortaba el trazo de abajo y se leia "E".
+# Top bar, left stroke down, middle bar, right stroke down and bottom bar. The
+# bottom stroke must be complete or the letter reads as "E".
 S_PATH = (
     "M 6 0 H 33 V 5 H 5.5 V 9.85 H 28 L 33 14.85 V 18.7 L 27 24.7 "
     "H 0 V 19.7 H 27.5 V 14.85 H 5 L 0 9.85 V 6 Z"

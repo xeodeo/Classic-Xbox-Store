@@ -100,13 +100,14 @@ The XDK compiler is Visual C++ 7.1 (2003), which doesn't understand C++17. So tw
 | `assets/certs/roots.pem` | Root certificates (Let's Encrypt/ISRG, GoDaddy, DigiCert, USERTrust, GlobalSign) | from `certifi` |
 | `assets/data/artindex.tsv` | Cover index (redump name → XMID, Title ID and available art) | `python scripts/make_art_index.py` |
 | `assets/icon/` | Dashboard icon, save icon and `default.tbn` | `python scripts/make_icon.py` |
-| `src/ui/LangTable.inc` | English and Portuguese translations of the UI strings (written in Spanish in the code) | `python scripts/make_lang.py` (from `scripts/translations.py`) |
+| `lang/*.txt` | UI texts in English, Spanish and Portuguese | generated into the build by `scripts/make_lang.py` |
 
 ## Using it on the console
 
 1. Copy the contents of `bin/iso/` (or the release zip) to a hard drive folder (over FTP from the dashboard), e.g. `F:\Apps\Classic Xbox Store\`.
 2. Launch it from the dashboard.
 3. Log in with **Start** (or copy Classic Xbox Loader's `ia_session.json` next to `default.xbe`).
+   While the Account screen is open, you can also log in from a browser at `http://<console IP>/`.
 
 | Button | Store | Installed | Network |
 |---|---|---|---|
@@ -116,7 +117,8 @@ The XDK compiler is Visual C++ 7.1 (2003), which doesn't understand C++17. So tw
 | Start | Account (Y: language) | Account | Account |
 | Left / right | letter | — | — |
 | Triggers | page | page | — |
-| B | back to dashboard | back to dashboard | back to dashboard |
+| B | - | go to Store | back |
+| Back | back to dashboard | back to dashboard | back to dashboard |
 
 ## Credits
 

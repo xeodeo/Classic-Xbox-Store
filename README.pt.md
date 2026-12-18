@@ -100,13 +100,14 @@ O compilador do XDK é o Visual C++ 7.1 (2003), que não entende C++17. Então d
 | `assets/certs/roots.pem` | Certificados raiz (Let's Encrypt/ISRG, GoDaddy, DigiCert, USERTrust, GlobalSign) | do `certifi` |
 | `assets/data/artindex.tsv` | Índice de capas (nome redump → XMID, Title ID e artes disponíveis) | `python scripts/make_art_index.py` |
 | `assets/icon/` | Ícone do painel, dos saves e `default.tbn` | `python scripts/make_icon.py` |
-| `src/ui/LangTable.inc` | Traduções (inglês e português) dos textos, que no código estão em espanhol | `python scripts/make_lang.py` (a partir de `scripts/translations.py`) |
+| `lang/*.txt` | Textos da interface em inglês, espanhol e português | convertidos por `scripts/make_lang.py` na compilação |
 
 ## Usar no console
 
 1. Copie o conteúdo de `bin/iso/` (ou do zip da release) para uma pasta do HD (por FTP pelo painel), por exemplo `F:\Apps\Classic Xbox Store\`.
 2. Abra pelo painel.
 3. Entre na conta com **Start** (ou copie o `ia_session.json` do Classic Xbox Loader junto ao `default.xbe`).
+   Com a tela de conta aberta, tambem da para entrar de um navegador em `http://<IP do console>/`.
 
 | Botão | Loja | Instalados | Rede |
 |---|---|---|---|
@@ -116,7 +117,8 @@ O compilador do XDK é o Visual C++ 7.1 (2003), que não entende C++17. Então d
 | Start | Conta (Y: idioma) | Conta | Conta |
 | Esquerda / direita | letra | — | — |
 | Gatilhos | página | página | — |
-| B | voltar ao painel | voltar ao painel | voltar ao painel |
+| B | - | ir para a Loja | voltar |
+| Back | voltar ao painel | voltar ao painel | voltar ao painel |
 
 ## Créditos
 

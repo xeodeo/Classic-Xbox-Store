@@ -29,8 +29,6 @@ struct Vertex
 };
 const DWORD kFvf = D3DFVF_XYZRHW | D3DFVF_DIFFUSE | D3DFVF_TEX1;
 
-// --- fuentes ---------------------------------------------------------------------
-
 const int kAtlasSize = 1024;
 const int kFirstChar = 32;
 const int kCharCount = 224;          // 32..255: ASCII + Latin-1
@@ -74,20 +72,20 @@ void bakeFonts()
     }
     stbtt_PackEnd(&pc);
 
-    // Textura A8 (solo opacidad): el color sale del vertice.
+    // A8 texture (alpha only): the color comes from the vertex.
     g_dev->CreateTexture(kAtlasSize, kAtlasSize, 1, 0, D3DFMT_A8, 0, &g_atlas);
     D3DLOCKED_RECT locked;
     if (g_atlas && SUCCEEDED(g_atlas->LockRect(0, &locked, NULL, 0)))
     {
         XGSwizzleRect(pixels, kAtlasSize, NULL, locked.pBits, kAtlasSize, kAtlasSize, NULL, 1);
-        // El swizzle del XDK usa MMX: deja la pila x87 limpia para los floats.
+        // The XDK swizzle uses MMX: leave the x87 stack clean for floats.
         _mm_empty();
         g_atlas->UnlockRect(0);
     }
     free(pixels);
 }
 
-// Decodifica un caracter UTF-8 y avanza `s`.
+// Decodes one UTF-8 character and advances `s`.
 unsigned decodeUtf8(const unsigned char*& s)
 {
     const unsigned c = *s++;
@@ -110,10 +108,8 @@ int glyphIndex(unsigned codepoint)
     return static_cast<int>(codepoint) - kFirstChar;
 }
 
-// --- dibujo ----------------------------------------------------------------------
-
-// Textura puesta y de donde sale el color: nada (solo el vertice), la letra
-// (A8: solo opacidad) o una imagen (color de la textura por el del vertice).
+// Bound texture and color source: none (vertex only), a glyph (A8: alpha
+// only) or an image (texture color times vertex color).
 enum class Bound { None, Font, Image };
 Bound g_bound = Bound::None;
 LPDIRECT3DTEXTURE8 g_boundTexture;
@@ -152,7 +148,7 @@ D3DCOLOR lerpColor(D3DCOLOR a, D3DCOLOR b, float t)
     return out;
 }
 
-// Contorno de un rectangulo redondeado (sentido horario), como abanico desde el centro.
+// Outline of a rounded rectangle (clockwise), as a fan from the center.
 int roundRectFan(Vertex* v, float x, float y, float w, float h, float r, D3DCOLOR top, D3DCOLOR bottom)
 {
     if (r > w / 2) r = w / 2;
@@ -190,7 +186,7 @@ void init()
     pp.AutoDepthStencilFormat = D3DFMT_D24S8;
     pp.SwapEffect = D3DSWAPEFFECT_DISCARD;
     pp.FullScreen_PresentationInterval = D3DPRESENT_INTERVAL_ONE;
-    // Bordes suaves en las curvas.
+    // Smooth edges on the curves.
     pp.MultiSampleType = D3DMULTISAMPLE_4_SAMPLES_MULTISAMPLE_LINEAR;
     if (FAILED(g_d3d->CreateDevice(0, D3DDEVTYPE_HAL, NULL, D3DCREATE_HARDWARE_VERTEXPROCESSING, &pp, &g_dev)))
     {
@@ -294,7 +290,7 @@ float text(Font font, const char* utf8, float x, float y, unsigned long color)
     if (!g_atlas) return 0;
     useTexture(true);
     const FontInfo& f = g_fonts[font];
-    // Posiciones enteras: la letra pequeÃ±a queda nitida.
+    // Whole-pixel positions keep small text sharp.
     float penX = floorf(x + 0.5f), penY = floorf(y + f.ascent + 0.5f);
     const float startX = penX;
     Vertex v[256];
@@ -338,8 +334,8 @@ bool createImage(const unsigned char* rgba, int width, int height, Image* out, i
 {
     *out = Image();
     if (!rgba || width <= 0 || height <= 0) return false;
-    // Reducir a la mitad (media de 2x2) hasta que quepa: un fondo de 1280x720
-    // ocuparia 8 MB en textura y solo se ve a 640.
+    // Halve (2x2 average) until it fits: a 1280x720 background would take
+    // 8 MB as a texture and is only shown at 640.
     int shift = 0;
     while ((width >> shift) > maxSide || (height >> shift) > maxSide) ++shift;
     const int w = width >> shift, h = height >> shift;

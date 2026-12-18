@@ -1,27 +1,31 @@
-# Compilacion y salida
+# Build output
 build/
 bin/
 bin-autotest/
 
-# Nada del XDK ni enlazado con el: no se sube nunca
+# Nothing from the XDK or linked with it is ever committed
 *.xbe
 *.iso
 *.map
 *.lib
 *.xpr
 *.exe
-# Herramientas libres que hacen falta para compilar (no llevan nada del XDK)
+# Free tools needed for the build (they contain nothing from the XDK)
 !scripts/ninja.exe
 !scripts/extract-xiso.exe
 
-# Datos de una consola o de un usuario
+# Data from a console or a user
 ia_session.json
 cxs_log.txt
 cxs_config.txt
 cxs_resume.bin
 
-# Notas de trabajo internas
+# Internal work notes
 buzon/
 
-# Los genera el bundler del XDK en cada compilacion
+# Made by the XDK bundler on each build
 assets/icon/*.h
+
+# Host tests
+tests/out/
+__pycache__/

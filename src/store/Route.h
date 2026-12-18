@@ -1,19 +1,19 @@
 #pragma once
 
-// Buscar un proxy gratis cercano que vaya mas rapido que la conexion directa.
-// Se lanza desde la vista Red (no en cada descarga): baja la lista de
-// ProxyScrape y prueba hasta 12, todos a la vez, con un archivo publico de
-// archive.org (la sesion no pasa por los proxies). Los que funcionen y vayan al
-// menos al 60 % de la directa se guardan (el mejor primero); activarlos es cosa
-// del usuario (por defecto, apagados).
+// Finds a nearby free proxy faster than the direct connection. Started from
+// the Network view (not on each download): fetches the ProxyScrape list and
+// tests up to 12 at once with a public archive.org file (the session never
+// goes through proxies). Those that work at no less than 60 % of direct speed
+// are stored, best first. Turning them on is left to the user (off by
+// default).
 namespace Route
 {
-const int kMaxResults = 13;   // directo + 12 proxies
+const int kMaxResults = 13;   // direct + 12 proxies
 
 struct Result
 {
-    char label[32];   // "directo" o "ip:puerto"
-    float speed;      // MB/s (0 = no funciono)
+    char label[32];   // "direct" or "ip:port"
+    float speed;      // MB/s (0 = did not work)
     bool done;
 };
 
@@ -21,6 +21,6 @@ enum class State { Idle, Searching, Done };
 
 void startSearch();
 State state();
-// Copia los resultados; devuelve cuantos hay. `message` dice lo que se decidio.
+// Copies the results and returns their count. `message` states the decision.
 int results(Result* out, char* message, int messageSize);
 }

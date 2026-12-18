@@ -3,23 +3,23 @@
 #include <string>
 #include <vector>
 
-// Archivos y carpetas con XAPI. Rutas tipo "T:\cache\art\x.jpg".
+// Files and folders through XAPI. Paths like "T:\cache\art\x.jpg".
 namespace Files
 {
 bool exists(const char* path);
 bool readAll(const char* path, std::vector<unsigned char>& out);
-// Escribe a un temporal y lo renombra: un corte a mitad no deja un archivo roto.
+// Writes to a temporary file and renames it: an interruption leaves no broken file.
 bool writeAll(const char* path, const void* data, size_t length);
-// Escribe y obliga a que llegue al disco (FlushFileBuffers), sin renombrar: para
-// lo que tiene que sobrevivir a un apagado o a salir con la combinacion de botones.
+// Writes and forces the data to disk (FlushFileBuffers), without renaming: for
+// data that must survive power-off or quitting with the button combination.
 bool writeDurable(const char* path, const void* data, size_t length);
-// Crea la carpeta y las que falten por encima.
+// Creates the folder and any missing parents.
 void makeDirectories(const char* path);
-// Raiz para la cache: T:\ (E:\TDATA\<id del titulo>), que XAPI monta solo.
+// Cache root: T:\ (E:\TDATA\<title id>), which XAPI mounts by itself.
 const char* cacheRoot();
 }
 
-// Cerrojo para datos que comparten el hilo de la pantalla y los de trabajo.
+// Lock for data shared by the UI thread and worker threads.
 class Lock
 {
 public:

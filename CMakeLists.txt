@@ -1,25 +1,25 @@
-# Classic Xbox Store: tienda de juegos para la Xbox original.
+# Classic Xbox Store: a game store for the original Xbox.
 #
-# Mismo sistema de compilacion que el port de OptiCraft:
-#   1. cl.exe de VS2022 compila C++17 contra la STL + UCRT modernas.
-#   2. El Link.Exe del XDK 5849 enlaza con el CRT estatico de VS2022 y las
-#      bibliotecas del XDK (XAPI, D3D8, XNet).
-#   3. src/runtime/XboxCrtShim.cpp pone las funciones Win32 que el CRT moderno
-#      necesita y XAPI no tiene; XboxEntry.cpp replica el arranque del XDK.
-#   4. scripts/patch_pe_for_imagebld.ps1 y patch_sse2_moves.ps1 dejan el PE
-#      listo para imagebld y sin SSE2 (la Xbox es un Pentium III).
-#   5. imagebld crea default.xbe; extract-xiso empaqueta una ISO para xemu.
+# Same build system as the OptiCraft port:
+#   - VS2022 cl.exe compiles C++17 against the modern STL and UCRT.
+#   - The XDK 5849 Link.Exe links with the VS2022 static CRT and the XDK
+#     libraries (XAPI, D3D8, XNet).
+#   - src/runtime/XboxCrtShim.cpp supplies the Win32 functions the modern CRT
+#     needs and XAPI lacks; XboxEntry.cpp reproduces the XDK startup.
+#   - scripts/patch_pe_for_imagebld.ps1 and patch_sse2_moves.ps1 prepare the PE
+#     for imagebld and remove SSE2 (the Xbox CPU is a Pentium III).
+#   - imagebld creates default.xbe; extract-xiso packs an ISO for xemu.
 #
-# Salida: bin/iso/default.xbe y bin/ClassicXboxStore.iso
+# Output: bin/iso/default.xbe and bin/ClassicXboxStore.iso
 
 cmake_minimum_required(VERSION 3.21)
 project(ClassicXboxStore C CXX)
 enable_language(ASM_MASM)
 
-set(XBOX_TITLE_NAME "Classic Xbox Store" CACHE STRING "Nombre del titulo dentro del XBE")
-set(XBOX_TITLE_ID "0xFFFF4358" CACHE STRING "ID de titulo de prueba ('CX')")
-set(XBOX_STACK_SIZE "0x40000" CACHE STRING "Pila del hilo principal")
-option(STORE_AUTOTEST "Prueba para xemu: instala solo el primer juego de la A (nunca se publica)" OFF)
+set(XBOX_TITLE_NAME "Classic Xbox Store" CACHE STRING "Title name inside the XBE")
+set(XBOX_TITLE_ID "0xFFFF4358" CACHE STRING "Test title ID ('CX')")
+set(XBOX_STACK_SIZE "0x40000" CACHE STRING "Main thread stack size")
+option(STORE_AUTOTEST "Test for xemu: installs only the first game under A (never released)" OFF)
 if(STORE_AUTOTEST)
     set(XBOX_BIN_DIR "${CMAKE_SOURCE_DIR}/bin-autotest")
 else()
@@ -27,7 +27,7 @@ else()
 endif()
 set(XBOX_ISO_DIR "${XBOX_BIN_DIR}/iso")
 
-# --- Arranque y CRT (siempre) -------------------------------------------------
+# Startup and CRT.
 set(RUNTIME_DIR "${CMAKE_SOURCE_DIR}/src/runtime")
 set(XBOX_IMPORTS_ASM "${CMAKE_BINARY_DIR}/XboxImports.asm")
 add_custom_command(
@@ -37,7 +37,7 @@ add_custom_command(
             -List "${RUNTIME_DIR}/XboxImports.txt"
             -Out "${XBOX_IMPORTS_ASM}"
     DEPENDS "${RUNTIME_DIR}/XboxImports.txt" "${CMAKE_SOURCE_DIR}/scripts/gen_imports.ps1"
-    COMMENT "Generando los saltos Win32 del CRT"
+    COMMENT "Generating the Win32 import thunks for the CRT"
     VERBATIM
 )
 set(RUNTIME_SOURCES
@@ -48,12 +48,12 @@ set(RUNTIME_SOURCES
 )
 set_property(SOURCE "${RUNTIME_DIR}/XboxP3Math.c" APPEND PROPERTY COMPILE_OPTIONS "/arch:IA32")
 
-# --- Codigo de la tienda ------------------------------------------------------
+# Store sources.
 file(GLOB_RECURSE STORE_SOURCES CONFIGURE_DEPENDS
     "${CMAKE_SOURCE_DIR}/src/*.cpp" "${CMAKE_SOURCE_DIR}/src/*.c")
 list(FILTER STORE_SOURCES EXCLUDE REGEX "[/\\]src[/\\]runtime[/\\]")
 
-# Fuentes de letra (Open Sans, licencia Apache 2.0) metidas dentro del XBE.
+# Fonts (Open Sans, Apache 2.0 license) embedded in the XBE.
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 set(FONT_DIR "${CMAKE_SOURCE_DIR}/assets/fonts")
 set(EMBEDDED_CPP "${CMAKE_BINARY_DIR}/EmbeddedFiles.cpp")
@@ -68,14 +68,27 @@ add_custom_command(
             "${FONT_DIR}/OpenSans-Regular.ttf" "${FONT_DIR}/OpenSans-Semibold.ttf"
             "${CMAKE_SOURCE_DIR}/assets/certs/roots.pem"
             "${CMAKE_SOURCE_DIR}/assets/data/artindex.tsv"
-    COMMENT "Metiendo fuentes y certificados en el XBE"
+    COMMENT "Embedding fonts and certificates in the XBE"
     VERBATIM
 )
 
-# mbedTLS (Apache 2.0) para HTTPS, con nuestra configuracion minima.
+# UI texts from lang/*.txt; the generator also checks every id is used in src/.
+set(LANG_GEN_DIR "${CMAKE_BINARY_DIR}/gen")
+file(GLOB LANG_CATALOGS CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/lang/*.txt")
+file(GLOB_RECURSE STORE_HEADERS CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/src/*.h")
+add_custom_command(
+    OUTPUT "${LANG_GEN_DIR}/LangMessages.h" "${LANG_GEN_DIR}/LangTable.inc"
+    COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_SOURCE_DIR}/scripts/make_lang.py"
+            "${CMAKE_SOURCE_DIR}/lang" "${CMAKE_SOURCE_DIR}/src" "${LANG_GEN_DIR}"
+    DEPENDS "${CMAKE_SOURCE_DIR}/scripts/make_lang.py" ${LANG_CATALOGS} ${STORE_SOURCES} ${STORE_HEADERS}
+    COMMENT "Generating the UI message table"
+    VERBATIM
+)
+
+# mbedTLS (Apache 2.0) for HTTPS, with a minimal configuration.
 file(GLOB MBEDTLS_SOURCES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/external/mbedtls/library/*.c")
 
-# zlib (solo descomprimir): la Xbox descomprime ella misma el ZIP de archive.org.
+# zlib (inflate only): the Xbox inflates the archive.org ZIP itself.
 set(ZLIB_DIR "${CMAKE_SOURCE_DIR}/external/zlib")
 set(ZLIB_SOURCES
     "${ZLIB_DIR}/adler32.c" "${ZLIB_DIR}/crc32.c" "${ZLIB_DIR}/inffast.c"
@@ -83,7 +96,7 @@ set(ZLIB_SOURCES
 configure_file("${ZLIB_DIR}/zconf.h.cmakein" "${CMAKE_BINARY_DIR}/zlib/zconf.h" @ONLY)
 
 add_executable(ClassicXboxStore ${STORE_SOURCES} ${RUNTIME_SOURCES} "${EMBEDDED_CPP}" ${MBEDTLS_SOURCES}
-               ${ZLIB_SOURCES})
+               ${ZLIB_SOURCES} "${LANG_GEN_DIR}/LangMessages.h" "${LANG_GEN_DIR}/LangTable.inc")
 set_target_properties(ClassicXboxStore PROPERTIES
     SUFFIX ".exe"
     CXX_STANDARD 17
@@ -93,7 +106,7 @@ set_target_properties(ClassicXboxStore PROPERTIES
 )
 
 target_compile_options(ClassicXboxStore PRIVATE
-    $<$<COMPILE_LANGUAGE:C,CXX>:/arch:SSE>        # Pentium III: SSE, sin SSE2
+    $<$<COMPILE_LANGUAGE:C,CXX>:/arch:SSE>        # Pentium III: SSE, no SSE2
     $<$<COMPILE_LANGUAGE:C,CXX>:/O2>
     $<$<COMPILE_LANGUAGE:C,CXX>:/GS->
     $<$<COMPILE_LANGUAGE:C,CXX>:/Gy>
@@ -118,25 +131,26 @@ target_compile_definitions(ClassicXboxStore PRIVATE
 )
 target_include_directories(ClassicXboxStore PRIVATE
     "${CMAKE_SOURCE_DIR}/src"
+    "${LANG_GEN_DIR}"
     "${CMAKE_SOURCE_DIR}/external"
     "${CMAKE_SOURCE_DIR}/external/mbedtls/include"
     "${CMAKE_BINARY_DIR}/zlib"
     "${CMAKE_SOURCE_DIR}/external/zlib"
     ${XBOX_STL_INCLUDES}
 )
-# Las cabeceras del XDK van DESPUES de la STL moderna (el XDK trae su STL de
-# 2003, que no debe ganar). El arranque (src/runtime) no las usa.
+# The XDK headers come AFTER the modern STL (the XDK ships its 2003 STL, which
+# must not take precedence). The startup code (src/runtime) does not use them.
 set_source_files_properties(${STORE_SOURCES} PROPERTIES
     COMPILE_OPTIONS "/I${XBOX_XDK_ROOT}/include")
-# mbedTLS incluye <windows.h> en _WIN32 (solo para SecureZeroMemory, que es en
-# linea): le damos las cabeceras Win32, nunca las del XDK.
+# mbedTLS includes <windows.h> under _WIN32 (only for the inline
+# SecureZeroMemory): give it the Win32 headers, never the XDK ones.
 set(_win32_include_flags "")
 foreach(_dir IN LISTS XBOX_WIN32_INCLUDES)
     list(APPEND _win32_include_flags "/I${_dir}")
 endforeach()
 set_source_files_properties(${MBEDTLS_SOURCES} ${ZLIB_SOURCES} PROPERTIES COMPILE_OPTIONS "${_win32_include_flags}")
 
-# --- Enlace -------------------------------------------------------------------
+# Linking.
 set(XBOX_LINK_LIBS
     "${XBOX_MSVC_LIB_DIR}/libcmt.lib"
     "${XBOX_MSVC_LIB_DIR}/libcpmt.lib"
@@ -149,7 +163,7 @@ set(XBOX_LINK_LIBS
     "${XBOX_XDK_ROOT}/lib/d3d8.lib"
     "${XBOX_XDK_ROOT}/lib/d3dx8.lib"
     "${XBOX_XDK_ROOT}/lib/xgraphics.lib"
-    # XNet de desarrollo: la unica que puede hablar con servidores normales.
+    # Development XNet: the only one that can talk to ordinary servers.
     "${XBOX_XDK_ROOT}/lib/xnet.lib"
     "${XBOX_XDK_ROOT}/lib/xboxkrnl.lib"
 )
@@ -157,12 +171,12 @@ string(REPLACE ";" "\" \"" _xbox_libs_quoted "${XBOX_LINK_LIBS}")
 set(CMAKE_CXX_LINK_EXECUTABLE
     "\"${CMAKE_LINKER}\" /nologo /MACHINE:I386 /FIXED:NO /SUBSYSTEM:WINDOWS /NODEFAULTLIB /ENTRY:XboxEntry /INCREMENTAL:NO /OPT:REF /OPT:ICF /MAP:<TARGET>.map /OUT:<TARGET> <OBJECTS> \"${_xbox_libs_quoted}\"")
 
-# --- Despues de enlazar: parches, XBE, ISO ------------------------------------
+# After linking: patches, XBE, ISO.
 get_filename_component(_xbox_cl_dir "${CMAKE_CXX_COMPILER}" DIRECTORY)
 set(XBOX_XBE "${XBOX_ISO_DIR}/default.xbe")
 
-# Icono (assets/icon, lo genera scripts/make_icon.py): el bundler del XDK lo
-# pasa a XPR e imagebld lo mete como imagen del titulo y de las partidas.
+# Icon (assets/icon, made by scripts/make_icon.py): the XDK bundler converts it
+# to XPR and imagebld stores it as the title and saved game image.
 set(ICON_DIR "${CMAKE_SOURCE_DIR}/assets/icon")
 set(XBOX_TITLE_IMAGE "${XBOX_BIN_DIR}/titleimage.xpr")
 set(XBOX_SAVE_IMAGE "${XBOX_BIN_DIR}/saveimage.xpr")
@@ -171,7 +185,7 @@ add_custom_command(TARGET ClassicXboxStore PRE_LINK
     COMMAND "${XBOX_XDK_ROOT}/bin/bundler.exe" titleimage.rdf -o "${XBOX_TITLE_IMAGE}" -q
     COMMAND "${XBOX_XDK_ROOT}/bin/bundler.exe" saveimage.rdf -o "${XBOX_SAVE_IMAGE}" -q
     WORKING_DIRECTORY "${ICON_DIR}"
-    COMMENT "bundler: imagen del titulo y de las partidas"
+    COMMENT "bundler: title and saved game images"
     VERBATIM)
 add_custom_command(TARGET ClassicXboxStore POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E make_directory "${XBOX_ISO_DIR}"
@@ -187,7 +201,7 @@ add_custom_command(TARGET ClassicXboxStore POST_BUILD
             /TESTMEDIATYPES:0x400003FF "/TESTNAME:${XBOX_TITLE_NAME}" /NOLIBWARN /LIMITMEM
             "/TITLEIMAGE:${XBOX_TITLE_IMAGE}" "/DEFAULTSAVEIMAGE:${XBOX_SAVE_IMAGE}"
             "/IN:$<TARGET_FILE:ClassicXboxStore>" "/MAP:$<TARGET_FILE:ClassicXboxStore>.map" "/OUT:${XBOX_XBE}"
-    # Miniatura para paneles tipo XBMC / UnleashX.
+    # Thumbnail for dashboards such as XBMC and UnleashX.
     COMMAND ${CMAKE_COMMAND} -E copy "${ICON_DIR}/cover.png" "${XBOX_ISO_DIR}/default.tbn"
     COMMENT "imagebld: ${XBOX_XBE}"
     VERBATIM

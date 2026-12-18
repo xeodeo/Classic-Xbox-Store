@@ -1,18 +1,30 @@
 #pragma once
 
-// Registro en T:\cxs_log.txt (= E:\TDATA\FFFF4358\cxs_log.txt, se saca por FTP)
-// y captador de fallos: un acceso invalido o una excepcion que escapa de
-// cualquier hilo queda anotado con registros y pila para buscar en el .map.
+#include <string>
+#include <variant>
+
+// Log in T:\cxs_log.txt (= E:\TDATA\FFFF4358\cxs_log.txt, readable over FTP)
+// and crash handler: an access violation or an exception escaping any thread
+// is logged with registers and stack, to look up in the .map file.
 namespace Log
 {
 void write(const char* format, ...);
 
-// Llamar al principio de main(), en el hilo de la pantalla.
+// Call at the start of main(), on the UI thread.
 void installCrashHandler();
 
-// Ultimas lineas escritas (las mas nuevas al final), para enseñarlas en pantalla.
+// Last lines written (newest last), for display.
 int recent(char lines[][128], int maxLines);
 
-// Texto del fallo de un hilo de trabajo ("" si no hubo): la pantalla lo enseña.
+struct Tail
+{
+    std::string text;
+    bool cut;   // the log is longer: `text` starts inside a line
+};
+enum class TailError { NoFile, ReadFailed };
+// The last `maxBytes` of the log file.
+std::variant<Tail, TailError> tail(unsigned long maxBytes);
+
+// Failure text from a worker thread ("" if none); the UI shows it.
 const char* crashText();
 }

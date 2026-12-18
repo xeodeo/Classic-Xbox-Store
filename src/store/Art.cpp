@@ -34,7 +34,7 @@ void cacheFile(const char* folder, const char* path, char* out, int size)
         if (*p == '/') *p = '_';
 }
 
-// Del disco o de la red. Devuelve false si no hay o fallo.
+// From disk or network. False if absent or failed.
 bool fetch(const char* folder, const char* path, std::vector<unsigned char>& bytes)
 {
     char file[200];
@@ -83,9 +83,9 @@ DWORD WINAPI worker(void*)
         const ArtIndex::Entry* entry = wanted();
         if (!entry || entry == last) continue;
         last = entry;
-        load(entry, Art::kCover);   // la portada primero: es lo que mas se nota
+        load(entry, Art::kCover);   // the cover first: it is the most visible
         if (wanted() == entry) load(entry, Art::kBackground);
-        if (wanted() != entry) SetEvent(s_wake);   // cambio mientras tanto: otra vuelta
+        if (wanted() != entry) SetEvent(s_wake);   // changed meanwhile: run again
     }
 }
 } // namespace

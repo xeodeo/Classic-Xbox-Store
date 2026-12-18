@@ -2,41 +2,41 @@
 
 #include <stdint.h>
 
-// XNet (pila de red del XDK) y sockets TCP. Basado en XboxNetwork de OptiCraft.
+// XNet (the XDK network stack) and TCP sockets. Based on XboxNetwork from OptiCraft.
 namespace Network
 {
-// XNetStartup sin seguridad (la unica forma de llegar a servidores normales)
-// + WSAStartup, y espera a que DHCP de una IP. Se puede llamar varias veces.
+// XNetStartup without security (the only way to reach ordinary servers)
+// plus WSAStartup, then waits for a DHCP address. Safe to call repeatedly.
 bool initialize();
 
 bool cableConnected();
 
-// IP de la consola ("192.168.0.3"), o "" si aun no tiene.
+// Console IP ("192.168.0.3"), or "" while it has none.
 void localAddress(char* out, int size);
 
-// Banderas XNET_GET_XNADDR_* (DHCP, puerta de enlace, DNS configurado...).
+// XNET_GET_XNADDR_* flags (DHCP, gateway, DNS configured...).
 unsigned long addressFlags();
 bool hasGateway();
 bool hasDnsServer();
 
-// host: IPv4 en texto o nombre. Prueba el DNS de la Xbox (XNetDnsLookup) y,
-// si no responde, pregunta por UDP a 1.1.1.1 y 8.8.8.8. `via` dice quien
-// respondio ("Xbox", "1.1.1.1", ...). Direccion en orden de red.
+// host: IPv4 text or a name. Tries the Xbox DNS (XNetDnsLookup) and, if it
+// does not answer, asks 1.1.1.1 and 8.8.8.8 over UDP. `via` names the server
+// that answered ("Xbox", "1.1.1.1", ...). Address in network byte order.
 bool resolveIPv4(const char* host, unsigned long* address, const char** via = nullptr);
 void formatIPv4(unsigned long address, char* out, int size);
 
 const intptr_t kInvalidSocket = -1;
 
-// Si falla, lastError() dice por que: WSAETIMEDOUT (10060) si nadie contesto en
-// `timeoutMs`, o el error real del socket (10061 rechazada, 10065 sin ruta...).
-// `blocking`: connect() normal, que espera lo que XNet decida (para comparar).
+// On failure lastError() says why: WSAETIMEDOUT (10060) if nothing answered
+// within `timeoutMs`, or the socket error (10061 refused, 10065 no route...).
+// `blocking`: plain connect(), which waits as long as XNet decides (for comparison).
 intptr_t tcpConnect(unsigned long address, int port, int timeoutMs, bool blocking = false);
 
-// Tras conectar, deja el socket en modo bloqueante (recv despierta justo al
-// llegar datos; tiempo limite con SO_RCVTIMEO) en vez de sin bloqueo + espera.
+// After connecting, put the socket in blocking mode (recv wakes as soon as data
+// arrives; timeout through SO_RCVTIMEO) instead of non-blocking plus waiting.
 void setBlockingStreams(bool blocking);
-int tcpRecv(intptr_t socket, char* buffer, int length);          // > 0 bytes, <= 0 cerrado/error
-int tcpSend(intptr_t socket, const char* buffer, int length);    // bytes enviados, <= 0 error
+int tcpRecv(intptr_t socket, char* buffer, int length);          // > 0 bytes, <= 0 closed or error
+int tcpSend(intptr_t socket, const char* buffer, int length);    // bytes sent, <= 0 error
 void tcpClose(intptr_t socket);
 int lastError();
 }

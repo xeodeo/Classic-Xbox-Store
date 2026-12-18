@@ -1,6 +1,6 @@
 // Runtime glue between the VS2022 static CRT (UCRT + vcruntime + libcpmt) and
 // the Xbox XAPI/kernel. Every Win32 import the modern CRT needs but XAPI does
-// not export is implemented here; xbox_imports.asm publishes the matching
+// not export is implemented here; XboxImports.asm publishes the matching
 // __imp__Name@N pointers so dllimport call sites resolve statically.
 //
 // No Windows or XDK headers on purpose: the modern CRT's view of Win32 types
@@ -27,9 +27,7 @@ typedef unsigned int UINT;
 #define INVALID_HANDLE_VALUE ((HANDLE)(intptr_t)-1)
 #define MAX_PATH 260
 
-// ---------------------------------------------------------------------------
 // Xbox kernel (xboxkrnl.exe) and XAPI (xapilib.lib) functions we call.
-// ---------------------------------------------------------------------------
 struct XBOX_RTL_CRITICAL_SECTION {
     uint8_t Synchronization[16];  // KEVENT dispatcher header
     LONG LockCount;
@@ -97,10 +95,8 @@ BOOL WINAPI HeapFree(HANDLE, DWORD, void*);
 #define ERROR_INVALID_PARAMETER 87
 #define ERROR_INSUFFICIENT_BUFFER 122
 
-// ---------------------------------------------------------------------------
 // Control Flow Guard / CastGuard: the Xbox has neither, and guard_support.obj
 // carries 64-byte aligned sections, so satisfy its symbols here.
-// ---------------------------------------------------------------------------
 extern "C" {
 static void __fastcall GuardCheckNop(void*) {}
 static void __cdecl CastGuardNop(void*) {}
@@ -112,9 +108,7 @@ int __CastGuardVftablesStart = 0;
 int __CastGuardVftablesEnd = 0;
 }
 
-// ---------------------------------------------------------------------------
 // Small helpers.
-// ---------------------------------------------------------------------------
 namespace {
 
 // Wide path -> narrow XAPI path. Xbox file names are ASCII; anything else
@@ -151,11 +145,9 @@ HANDLE processHeap()
 
 extern "C" {
 
-// ---------------------------------------------------------------------------
 // Critical sections. The Xbox RTL_CRITICAL_SECTION (28 bytes) is larger than
 // the desktop x86 CRITICAL_SECTION (24 bytes) the CRT allocates, so the CRT's
 // storage holds a pointer to a heap-allocated kernel critical section.
-// ---------------------------------------------------------------------------
 struct DesktopCriticalSection {
     XBOX_RTL_CRITICAL_SECTION* impl;
     uint32_t pad[5];
@@ -206,9 +198,7 @@ void WINAPI DeleteCriticalSection(DesktopCriticalSection* cs)
     }
 }
 
-// ---------------------------------------------------------------------------
 // SRW locks (exclusive only is used by the CRT/STL): pointer-sized spin lock.
-// ---------------------------------------------------------------------------
 // NtYieldExecution only hands the CPU to threads of equal or higher priority.
 // When the below-normal chunk worker holds the lock and is preempted, a waiting
 // main thread would yield back to itself forever (priority inversion: black
@@ -236,9 +226,7 @@ void WINAPI ReleaseSRWLockExclusive(volatile LONG* lock)
     _InterlockedExchange(lock, 0);
 }
 
-// ---------------------------------------------------------------------------
 // One-time init.
-// ---------------------------------------------------------------------------
 typedef BOOL(WINAPI* InitOnceFn)(void*, void*, void**);
 
 BOOL WINAPI InitOnceExecuteOnce(volatile LONG* once, InitOnceFn fn, void* param, void** ctx)
@@ -258,10 +246,8 @@ BOOL WINAPI InitOnceExecuteOnce(volatile LONG* once, InitOnceFn fn, void* param,
     }
 }
 
-// ---------------------------------------------------------------------------
 // Interlocked singly linked lists (type_info name cache): spin-protected.
 // SLIST_HEADER on x86 is 8 bytes: {Next, Depth:16, Sequence:16}.
-// ---------------------------------------------------------------------------
 struct SListEntry {
     SListEntry* Next;
 };
@@ -295,10 +281,8 @@ SListEntry* WINAPI InterlockedFlushSList(SListHeader* head)
     return all;
 }
 
-// ---------------------------------------------------------------------------
 // TLS / FLS. FLS maps onto TLS; fiber-local destructor callbacks are dropped
 // (per-thread CRT data leaks when a thread exits, which the game tolerates).
-// ---------------------------------------------------------------------------
 DWORD WINAPI FlsAlloc(void*)
 {
     return TlsAlloc();
@@ -320,9 +304,7 @@ BOOL WINAPI IsThreadAFiber(void)
     return FALSE;
 }
 
-// ---------------------------------------------------------------------------
 // Heap: HeapAlloc & co. are macros over Rtl*Heap in XAPI.
-// ---------------------------------------------------------------------------
 void* WINAPI HeapAlloc(HANDLE heap, DWORD flags, size_t size)
 {
     return RtlAllocateHeap(heap, flags, size);
@@ -336,9 +318,7 @@ size_t WINAPI HeapSize(HANDLE heap, DWORD flags, const void* p)
     return RtlSizeHeap(heap, flags, p);
 }
 
-// ---------------------------------------------------------------------------
 // Process / thread identity and lifetime.
-// ---------------------------------------------------------------------------
 HANDLE WINAPI GetCurrentProcess(void)
 {
     return (HANDLE)(intptr_t)-1;
@@ -381,9 +361,7 @@ BOOL WINAPI TerminateProcess(HANDLE, UINT code)
     ExitProcess(code);
 }
 
-// ---------------------------------------------------------------------------
 // Exceptions / diagnostics.
-// ---------------------------------------------------------------------------
 BOOL WINAPI IsDebuggerPresent(void)
 {
     return FALSE;
@@ -415,9 +393,7 @@ DWORD WINAPI FormatMessageA(DWORD, const void*, DWORD, DWORD, char* buf, DWORD s
     return 0;
 }
 
-// ---------------------------------------------------------------------------
 // Time.
-// ---------------------------------------------------------------------------
 void WINAPI GetSystemTimeAsFileTime(int64_t* ft)
 {
     KeQuerySystemTime(ft);
@@ -438,9 +414,7 @@ int WINAPI GetTimeFormatW(DWORD, DWORD, const void*, const WCHAR*, WCHAR*, int)
     return 0;
 }
 
-// ---------------------------------------------------------------------------
 // Modules: there is exactly one image and no DLL loader.
-// ---------------------------------------------------------------------------
 HANDLE WINAPI GetModuleHandleW(const WCHAR*)
 {
     return nullptr;
@@ -477,9 +451,7 @@ DWORD WINAPI GetModuleFileNameW(HANDLE, WCHAR* buf, DWORD size)
     return (DWORD)wcslen(buf);
 }
 
-// ---------------------------------------------------------------------------
 // Process environment: no command line, no environment, no console.
-// ---------------------------------------------------------------------------
 char* WINAPI GetCommandLineA(void)
 {
     static char cmd[] = "default.xbe";
@@ -555,9 +527,7 @@ BOOL WINAPI SetConsoleCtrlHandler(void*, BOOL)
     return TRUE;
 }
 
-// ---------------------------------------------------------------------------
 // Code pages & locale: single-byte Latin-1 "ACP", plus real UTF-8.
-// ---------------------------------------------------------------------------
 #define CP_UTF8 65001
 
 UINT WINAPI GetACP(void)
@@ -784,9 +754,7 @@ BOOL WINAPI GetStringTypeW(DWORD type, const WCHAR* src, int len, WORD* out)
     return TRUE;
 }
 
-// ---------------------------------------------------------------------------
 // Synchronization objects with Ex/W signatures.
-// ---------------------------------------------------------------------------
 HANDLE WINAPI CreateEventExW(void* attrs, const WCHAR*, DWORD flags, DWORD)
 {
     // CREATE_EVENT_MANUAL_RESET = 1, CREATE_EVENT_INITIAL_SET = 2
@@ -816,9 +784,7 @@ void WINAPI CloseThreadpoolWait(void*) {}
 void WINAPI WaitForThreadpoolTimerCallbacks(void*, BOOL) {}
 void WINAPI FreeLibraryWhenCallbackReturns(void*, HANDLE) {}
 
-// ---------------------------------------------------------------------------
 // Files: wide entry points forward to XAPI's ANSI versions.
-// ---------------------------------------------------------------------------
 HANDLE WINAPI CreateFileW(const WCHAR* name, DWORD access, DWORD share, void* sa, DWORD disp, DWORD flags, HANDLE tmpl)
 {
     char path[MAX_PATH];
@@ -916,10 +882,8 @@ DWORD WINAPI GetTempPathW(DWORD len, WCHAR* buf)
     return sizeof(kTemp) - 1;
 }
 
-// ---------------------------------------------------------------------------
 // Condition variables over the SRW spin lock: a generation counter that
 // waiters poll with yields. Adequate for the game's worker handoff.
-// ---------------------------------------------------------------------------
 void WINAPI WakeConditionVariable(volatile LONG* cv)
 {
     _InterlockedIncrement(cv);
@@ -999,7 +963,6 @@ __declspec(noreturn) void WINAPI FreeLibraryAndExitThread(HANDLE, DWORD code)
 
 extern "C" {
 
-// ---------------------------------------------------------------------------
 // SEH validation. vcruntime bounds-checks SEH registration nodes
 // (_ValidateEH3RN, used by _except_handler3) and exception CONTEXT / longjmp
 // buffers (jbcxrval.obj) against the TIB stack range at fs:[4]/fs:[8], and
@@ -1008,7 +971,6 @@ extern "C" {
 // exceptions go unhandled, or __fastfail (int 29h) hits a missing IDT entry
 // and the kernel double faults (bug check 0x7F, arg 8). The kernel dispatcher
 // already validates the chain against the real KTHREAD stack limits.
-// ---------------------------------------------------------------------------
 int __cdecl _ValidateEH3RN(void*)
 {
     return 1;
@@ -1067,10 +1029,8 @@ extern "C" {
 BOOL WINAPI CreateDirectoryA(const char*, void*);
 BOOL WINAPI DeleteFileA(const char*);
 
-// ---------------------------------------------------------------------------
 // Shared-mode SRW locks: the spin lock above is exclusive-only; readers take
 // it exclusively too (correct, just no reader concurrency).
-// ---------------------------------------------------------------------------
 void WINAPI AcquireSRWLockShared(volatile LONG* lock)
 {
     AcquireSRWLockExclusive(lock);
@@ -1084,10 +1044,8 @@ void WINAPI ReleaseSRWLockShared(volatile LONG* lock)
     ReleaseSRWLockExclusive(lock);
 }
 
-// ---------------------------------------------------------------------------
 // Two-phase one-time init (std::call_once). Same 0/1/2 state word as
 // InitOnceExecuteOnce above: not run / running / done.
-// ---------------------------------------------------------------------------
 #define INIT_ONCE_CHECK_ONLY 0x1
 #define INIT_ONCE_INIT_FAILED 0x4
 
@@ -1137,9 +1095,7 @@ int WINAPI __std_init_once_complete(void** once, DWORD flags, void* ctx)
     return InitOnceComplete((volatile LONG*)once, flags, ctx);
 }
 
-// ---------------------------------------------------------------------------
 // Wide file-system entry points used by the UCRT's _mkdir / remove.
-// ---------------------------------------------------------------------------
 BOOL WINAPI CreateDirectoryW(const WCHAR* path, void* sa)
 {
     char narrow[MAX_PATH];

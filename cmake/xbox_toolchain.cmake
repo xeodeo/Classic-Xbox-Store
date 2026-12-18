@@ -1,4 +1,4 @@
-# xbox_toolchain.cmake — original Xbox (Pentium III / NV2A) toolchain.
+# Original Xbox (Pentium III / NV2A) toolchain.
 #
 # Hybrid toolchain:
 #   * compiler: Visual Studio 2022 cl.exe (x86), so the game stays C++17 and
@@ -10,13 +10,13 @@
 # or environment variable) at the XDK's "xbox" directory, i.e. the folder that
 # contains bin\imagebld.exe, bin\vc71\Link.Exe, include\XTL.h and lib\xapilib.lib.
 #
-# See cmake/xbox.cmake for how the pieces fit together at link time.
+# See CMakeLists.txt for how the pieces fit together at link time.
 
 set(CMAKE_SYSTEM_NAME Windows)
 set(CMAKE_SYSTEM_PROCESSOR x86)
 set(XBOX TRUE CACHE BOOL "Building for the original Xbox" FORCE)
 
-# --- Locate the XDK ---------------------------------------------------------
+# Locate the XDK.
 if(NOT XBOX_XDK_ROOT AND DEFINED ENV{XBOX_XDK_ROOT})
     file(TO_CMAKE_PATH "$ENV{XBOX_XDK_ROOT}" XBOX_XDK_ROOT)
 endif()
@@ -27,7 +27,7 @@ if(NOT EXISTS "${XBOX_XDK_ROOT}/bin/imagebld.exe" OR NOT EXISTS "${XBOX_XDK_ROOT
         "Expected bin/imagebld.exe and lib/xapilib.lib under it. Pass -DXBOX_XDK_ROOT=... or set the env var.")
 endif()
 
-# --- Locate Visual Studio 2022's x86 compiler --------------------------------
+# Locate Visual Studio 2022's x86 compiler.
 if(NOT XBOX_MSVC_ROOT)
     file(TO_CMAKE_PATH "$ENV{ProgramFiles\(x86\)}/Microsoft Visual Studio/Installer/vswhere.exe" _vswhere)
     if(EXISTS "${_vswhere}")
@@ -46,7 +46,7 @@ if(NOT EXISTS "${XBOX_MSVC_ROOT}/bin/Hostx64/x86/cl.exe")
     message(FATAL_ERROR "Xbox build: cl.exe not found under XBOX_MSVC_ROOT='${XBOX_MSVC_ROOT}'. Install the VS2022 C++ x86 tools.")
 endif()
 
-# --- Locate the Windows SDK UCRT (headers + libucrt.lib) ----------------------
+# Locate the Windows SDK UCRT (headers + libucrt.lib).
 if(NOT XBOX_WINSDK_ROOT)
     file(TO_CMAKE_PATH "$ENV{ProgramFiles\(x86\)}/Windows Kits/10" XBOX_WINSDK_ROOT)
 endif()
@@ -73,7 +73,7 @@ set(CMAKE_MT "${XBOX_WINSDK_ROOT}/bin/${XBOX_WINSDK_VERSION}/x86/mt.exe")
 # only check that sources compile.
 set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)
 
-# Header search order is set per source in cmake/xbox.cmake:
+# Header search order is set per source in CMakeLists.txt:
 #   every TU       : project dirs, then the modern STL + UCRT (XBOX_STL_INCLUDES)
 #   Xbox backends  : + the XDK include dir, *after* the STL, because the XDK
 #                    also ships its own 2003 STL/CRT headers that must not win

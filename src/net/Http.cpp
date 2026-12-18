@@ -13,7 +13,11 @@
 #include "mbedtls/ssl.h"
 #include "mbedtls/x509_crt.h"
 
+#ifdef XBOX_RXDK
+#include <x86intrin.h>
+#else
 #include <intrin.h>
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -24,8 +28,8 @@
 extern const unsigned char kRootCerts[];
 extern const unsigned int kRootCerts_size;
 
-// Entropia para mbedTLS (MBEDTLS_ENTROPY_HARDWARE_ALT): el generador de XNet
-// mezclado con el contador de ciclos.
+// Entropy for mbedTLS (MBEDTLS_ENTROPY_HARDWARE_ALT): the XNet generator
+// mixed with the cycle counter.
 extern "C" int mbedtls_hardware_poll(void*, unsigned char* output, size_t length, size_t* produced)
 {
     XNetRandom(output, static_cast<UINT>(length));
@@ -37,8 +41,7 @@ extern "C" int mbedtls_hardware_poll(void*, unsigned char* output, size_t length
 
 namespace
 {
-// --- TLS: estado comun, se prepara una vez -------------------------------------------
-
+// Shared TLS state, set up once.
 volatile LONG s_tlsLock = 0;
 bool s_tlsReady;
 mbedtls_entropy_context s_entropy;
@@ -59,7 +62,7 @@ bool tlsInit(char* error, int errorSize)
         static const unsigned char kPersonal[] = "ClassicXboxStore";
         int ret = mbedtls_ctr_drbg_seed(&s_drbg, mbedtls_entropy_func, &s_entropy, kPersonal, sizeof(kPersonal));
         if (ret == 0)
-            ret = mbedtls_x509_crt_parse(&s_roots, kRootCerts, kRootCerts_size + 1);   // + el 0 final
+            ret = mbedtls_x509_crt_parse(&s_roots, kRootCerts, kRootCerts_size + 1);   // + the trailing 0
         if (ret == 0)
             ret = mbedtls_ssl_config_defaults(&s_config, MBEDTLS_SSL_IS_CLIENT, MBEDTLS_SSL_TRANSPORT_STREAM,
                                               MBEDTLS_SSL_PRESET_DEFAULT);
@@ -74,7 +77,7 @@ bool tlsInit(char* error, int errorSize)
         {
             char text[96];
             mbedtls_strerror(ret, text, sizeof(text));
-            _snprintf(error, errorSize, tr("No arranca el cifrado: %s"), text);
+            _snprintf(error, errorSize, tr(Msg::TlsStartFailed), text);
         }
     }
     const bool ready = s_tlsReady;
@@ -96,8 +99,7 @@ int bioRecv(void* context, unsigned char* data, size_t length)
     return got < 0 ? MBEDTLS_ERR_NET_RECV_FAILED : got;
 }
 
-// --- una conexion, cifrada o no ------------------------------------------------------
-
+// One connection, encrypted or not.
 struct Connection
 {
     intptr_t socket = Network::kInvalidSocket;
@@ -115,7 +117,7 @@ struct Connection
             Network::tcpClose(socket);
     }
 
-    // > 0 bytes, 0 fin, < 0 error
+    // > 0 bytes, 0 end, < 0 error
     int read(unsigned char* buffer, int length)
     {
         if (!secure)
@@ -198,10 +200,7 @@ bool parseUrl(const char* url, Url* out)
     return true;
 }
 
-char s_proxyHost[64];
-int s_proxyPort;
-
-// "ip:puerto" -> host y puerto. Falso si no vale.
+// "ip:port" -> host and port. False if invalid.
 bool splitHostPort(const char* hostPort, char* host, int hostSize, int* port)
 {
     host[0] = 0;
@@ -219,7 +218,7 @@ bool splitHostPort(const char* hostPort, char* host, int hostSize, int* port)
     return true;
 }
 
-// Tunel por el proxy: CONNECT host:puerto y esperar "200". Devuelve el socket o kInvalidSocket.
+// Tunnel through the proxy: CONNECT host:port and wait for "200". Returns the socket or kInvalidSocket.
 intptr_t connectThroughProxy(const Url& url, const char* proxyHost, int proxyPort)
 {
     unsigned long address = 0;
@@ -233,7 +232,7 @@ intptr_t connectThroughProxy(const Url& url, const char* proxyHost, int proxyPor
     int got = 0;
     if (length > 0 && Network::tcpSend(s, request, length) == length) {
         while (got < static_cast<int>(sizeof(reply)) - 1) {
-            const int n = Network::tcpRecv(s, reply + got, 1);   // de uno en uno: no comerse el saludo TLS
+            const int n = Network::tcpRecv(s, reply + got, 1);   // one byte at a time: do not consume the TLS handshake
             if (n <= 0) break;
             got += n;
             reply[got] = 0;
@@ -243,12 +242,12 @@ intptr_t connectThroughProxy(const Url& url, const char* proxyHost, int proxyPor
     reply[got] = 0;
     const char* space = strchr(reply, ' ');
     if (space && strncmp(space + 1, "200", 3) == 0) return s;
-    Log::write("http: el proxy %s:%d no abrio el tunel a %s (%.40s)", proxyHost, proxyPort, url.host, reply);
+    Log::write("http: proxy %s:%d did not open a tunnel to %s (%.40s)", proxyHost, proxyPort, url.host, reply);
     Network::tcpClose(s);
     return Network::kInvalidSocket;
 }
 
-// `proxyHost` vacio o nulo: directo. Con proxy, solo para conexiones cifradas.
+// Empty or null `proxyHost`: direct. A proxy is used only for encrypted connections.
 bool open(Connection& c, const Url& url, char* error, int errorSize, const char* proxyHost = nullptr,
           int proxyPort = 0, bool* viaProxy = nullptr)
 {
@@ -258,17 +257,17 @@ bool open(Connection& c, const Url& url, char* error, int errorSize, const char*
         c.socket = connectThroughProxy(url, proxyHost, proxyPort);
         if (c.socket != Network::kInvalidSocket) {
             if (viaProxy) *viaProxy = true;
-            Log::write("http: tunel a %s por el proxy %s:%d en %lu ms", url.host, proxyHost, proxyPort,
+            Log::write("http: tunnel to %s through proxy %s:%d in %lu ms", url.host, proxyHost, proxyPort,
                        GetTickCount() - start);
             goto connected;
         }
-        // Si el proxy no responde, directo: la descarga no se corta por su culpa.
+        // If the proxy does not answer, go direct: the download does not fail because of it.
     }
     {
     unsigned long address = 0;
     if (!Network::resolveIPv4(url.host, &address))
     {
-        _snprintf(error, errorSize, tr("No se encuentra %s (DNS)"), url.host);
+        _snprintf(error, errorSize, tr(Msg::DnsLookupFailed), url.host);
         return false;
     }
     char ip[24];
@@ -276,11 +275,11 @@ bool open(Connection& c, const Url& url, char* error, int errorSize, const char*
     c.socket = Network::tcpConnect(address, url.port, 10000);
     if (c.socket == Network::kInvalidSocket)
     {
-        _snprintf(error, errorSize, tr("%s no responde (error %d)"), url.host, Network::lastError());
-        Log::write("http: %s (%s) no conecta: %d", url.host, ip, Network::lastError());
+        _snprintf(error, errorSize, tr(Msg::HostNotResponding), url.host, Network::lastError());
+        Log::write("http: %s (%s) connect failed: %d", url.host, ip, Network::lastError());
         return false;
     }
-    Log::write("http: conectado a %s (%s:%d) en %lu ms", url.host, ip, url.port, GetTickCount() - start);
+    Log::write("http: connected to %s (%s:%d) in %lu ms", url.host, ip, url.port, GetTickCount() - start);
     }
 connected:
     if (!url.secure)
@@ -306,18 +305,18 @@ connected:
         mbedtls_strerror(ret, text, sizeof(text));
         const uint32_t flags = mbedtls_ssl_get_verify_result(&c.ssl);
         if (ret == MBEDTLS_ERR_X509_CERT_VERIFY_FAILED && flags)
-            _snprintf(error, errorSize, tr("Certificado de %s no valido (0x%x)"), url.host, flags);
+            _snprintf(error, errorSize, tr(Msg::CertificateInvalid), url.host, flags);
         else
-            _snprintf(error, errorSize, tr("Cifrado con %s: %s (-0x%04x)"), url.host, text, -ret);
+            _snprintf(error, errorSize, tr(Msg::TlsFailed), url.host, text, -ret);
         Log::write("http: %s", error);
         return false;
     }
-    Log::write("http: cifrado listo con %s en %lu ms (%s)", url.host, GetTickCount() - start,
+    Log::write("http: TLS ready with %s in %lu ms (%s)", url.host, GetTickCount() - start,
                mbedtls_ssl_get_ciphersuite(&c.ssl));
     return true;
 }
 
-// Lee la cabecera HTTP. Lo que llegue del cuerpo queda en buffer[*bodyStart, *filled).
+// Reads the HTTP header. Body bytes that arrived with it stay in buffer[*bodyStart, *filled).
 bool readHead(Connection& c, char* buffer, int size, int* filled, int* bodyStart)
 {
     *filled = 0;
@@ -339,7 +338,7 @@ bool readHead(Connection& c, char* buffer, int size, int* filled, int* bodyStart
     }
 }
 
-// Valor de una cabecera (sin distinguir mayusculas). Escribe "" si no esta.
+// Value of a header (case-insensitive). Writes "" if absent.
 void header(const char* head, const char* name, char* out, int size)
 {
     out[0] = 0;
@@ -364,7 +363,7 @@ void header(const char* head, const char* name, char* out, int size)
     }
 }
 
-// Entrega el cuerpo: primero lo que ya vino con la cabecera, luego el resto.
+// Delivers the body: first what came with the header, then the rest.
 struct BodyReader
 {
     Connection& c;
@@ -392,7 +391,7 @@ bool readChunked(BodyReader& body, Http::Sink sink, void* user, char* error, int
     bool ok = false;
     for (;;)
     {
-        // Linea con el tamaño en hexadecimal.
+        // Line with the chunk size in hexadecimal.
         char line[32];
         int n = 0;
         unsigned char ch;
@@ -403,7 +402,7 @@ bool readChunked(BodyReader& body, Http::Sink sink, void* user, char* error, int
         const long size = strtol(line, nullptr, 16);
         if (n == 0 || size < 0)
         {
-            _snprintf(error, errorSize, tr("Respuesta por trozos rota"));
+            _snprintf(error, errorSize, tr(Msg::ChunkedBroken));
             break;
         }
         if (size == 0)
@@ -419,7 +418,7 @@ bool readChunked(BodyReader& body, Http::Sink sink, void* user, char* error, int
                 break;
             if (!sink(buffer, got, user))
             {
-                _snprintf(error, errorSize, tr("Descarga cancelada"));
+                _snprintf(error, errorSize, tr(Msg::DownloadCancelled));
                 free(buffer);
                 return false;
             }
@@ -427,7 +426,7 @@ bool readChunked(BodyReader& body, Http::Sink sink, void* user, char* error, int
         }
         if (left > 0)
         {
-            _snprintf(error, errorSize, tr("Se corto la conexion"));
+            _snprintf(error, errorSize, tr(Msg::ConnectionDropped));
             break;
         }
         unsigned char crlf[2];
@@ -453,17 +452,17 @@ bool readPlain(BodyReader& body, long long contentLength, Http::Sink sink, void*
             want = static_cast<int>(contentLength - received);
         const int got = body.read(buffer, want);
         if (got == 0 && contentLength < 0)
-            break;   // sin tamaño: el final es el cierre
+            break;   // no length: the end is the close
         if (got <= 0)
         {
-            _snprintf(error, errorSize, tr("Se corto la conexion"));
+            _snprintf(error, errorSize, tr(Msg::ConnectionDropped));
             ok = false;
             break;
         }
         received += got;
         if (!sink(buffer, got, user))
         {
-            _snprintf(error, errorSize, tr("Descarga cancelada"));
+            _snprintf(error, errorSize, tr(Msg::DownloadCancelled));
             ok = false;
             break;
         }
@@ -504,19 +503,6 @@ bool memorySink(const unsigned char* data, int length, void* user)
 
 namespace Http
 {
-void setProxy(const char* hostPort)
-{
-    splitHostPort(hostPort, s_proxyHost, sizeof(s_proxyHost), &s_proxyPort);
-}
-
-const char* proxy()
-{
-    static char text[80];
-    if (!s_proxyHost[0]) return "";
-    _snprintf(text, sizeof(text), "%s:%d", s_proxyHost, s_proxyPort);
-    return text;
-}
-
 bool get(const char* url, const char* extraHeaders, Sink sink, void* user, Response* response, char* error,
          int errorSize)
 {
@@ -537,7 +523,7 @@ bool request(const char* method, const char* url, const char* extraHeaders, cons
         Url target;
         if (!parseUrl(response->finalUrl, &target))
         {
-            _snprintf(error, errorSize, tr("Direccion no valida"));
+            _snprintf(error, errorSize, tr(Msg::InvalidAddress));
             return false;
         }
         Connection c;
@@ -556,7 +542,7 @@ bool request(const char* method, const char* url, const char* extraHeaders, cons
         if (body) request.append(static_cast<const char*>(body), bodyLength);
         if (!c.writeAll(request.c_str(), static_cast<int>(request.size())))
         {
-            _snprintf(error, errorSize, tr("No se pudo enviar la peticion a %s"), target.host);
+            _snprintf(error, errorSize, tr(Msg::RequestSendFailed), target.host);
             return false;
         }
 
@@ -566,12 +552,12 @@ bool request(const char* method, const char* url, const char* extraHeaders, cons
         Log::write("http: %s %s", method, target.path);
         if (!readHead(c, head, kHead, &filled, &bodyStart))
         {
-            Log::write("http: %s no mando cabeceras (%d bytes recibidos)", target.host, filled);
+            Log::write("http: %s sent no headers (%d bytes received)", target.host, filled);
             free(head);
-            _snprintf(error, errorSize, tr("%s no contesto bien"), target.host);
+            _snprintf(error, errorSize, tr(Msg::BadAnswer), target.host);
             return false;
         }
-        head[bodyStart - 2] = 0;   // corta tras la ultima cabecera
+        head[bodyStart - 2] = 0;   // cut after the last header
         int status = 0;
         sscanf(head, "HTTP/%*d.%*d %d", &status);
         response->status = status;
@@ -579,7 +565,7 @@ bool request(const char* method, const char* url, const char* extraHeaders, cons
             char length[32], range[64];
             header(head, "Content-Length", length, sizeof(length));
             header(head, "Content-Range", range, sizeof(range));
-            Log::write("http: respuesta %d, Content-Length %s, Content-Range %s", status, length, range);
+            Log::write("http: response %d, Content-Length %s, Content-Range %s", status, length, range);
         }
 
         char value[512];
@@ -589,7 +575,7 @@ bool request(const char* method, const char* url, const char* extraHeaders, cons
             free(head);
             if (!value[0])
             {
-                _snprintf(error, errorSize, tr("Redireccion sin destino"));
+                _snprintf(error, errorSize, tr(Msg::RedirectNoTarget));
                 return false;
             }
             if (value[0] == '/')
@@ -598,7 +584,7 @@ bool request(const char* method, const char* url, const char* extraHeaders, cons
             else
                 _snprintf(response->finalUrl, sizeof(response->finalUrl), "%s", value);
             response->finalUrl[sizeof(response->finalUrl) - 1] = 0;
-            if (status != 307 && status != 308) {   // tras un POST, la redireccion se pide con GET
+            if (status != 307 && status != 308) {   // after a POST, the redirect is fetched with GET
                 method = "GET";
                 body = nullptr;
                 bodyLength = 0;
@@ -607,7 +593,7 @@ bool request(const char* method, const char* url, const char* extraHeaders, cons
         }
 
         header(head, "Content-Length", value, sizeof(value));
-        response->contentLength = value[0] ? _atoi64(value) : -1;
+        response->contentLength = value[0] ? strtoll(value, NULL, 10) : -1;
         header(head, "Transfer-Encoding", value, sizeof(value));
         const bool chunked = _stricmp(value, "chunked") == 0;
 
@@ -615,7 +601,7 @@ bool request(const char* method, const char* url, const char* extraHeaders, cons
         bool ok;
         if (status < 200 || status >= 300)
         {
-            _snprintf(error, errorSize, tr("%s respondio %d"), target.host, status);
+            _snprintf(error, errorSize, tr(Msg::HttpStatus), target.host, status);
             ok = false;
         }
         else if (chunked)
@@ -629,7 +615,7 @@ bool request(const char* method, const char* url, const char* extraHeaders, cons
         free(head);
         return ok;
     }
-    _snprintf(error, errorSize, tr("Demasiadas redirecciones"));
+    _snprintf(error, errorSize, tr(Msg::TooManyRedirects));
     return false;
 }
 
@@ -644,7 +630,7 @@ bool getToMemory(const char* url, const char* extraHeaders, int maxBytes, unsign
         *data = nullptr;
         *length = 0;
         if (m.length + 1 > maxBytes && !error[0])
-            _snprintf(error, errorSize, tr("Respuesta demasiado grande"));
+            _snprintf(error, errorSize, tr(Msg::ResponseTooLarge));
         return false;
     }
     *data = m.data;
@@ -667,15 +653,6 @@ bool postToMemory(const char* url, const char* extraHeaders, const void* body, i
     *data = m.data;
     *length = m.length;
     return true;
-}
-
-RangeClient::RangeClient()
-{
-    // Por defecto, el proxy forzado de proxy.txt (si lo hay).
-    if (s_proxyHost[0]) {
-        _snprintf(m_proxyHost, sizeof(m_proxyHost), "%s", s_proxyHost);
-        m_proxyPort = s_proxyPort;
-    }
 }
 
 void RangeClient::setProxy(const char* hostPort)
@@ -702,7 +679,7 @@ bool RangeClient::fetch(const char* url, const char* extraHeaders, long long sta
     Url target;
     if (!parseUrl(url, &target))
     {
-        _snprintf(error, errorSize, tr("Direccion no valida"));
+        _snprintf(error, errorSize, tr(Msg::InvalidAddress));
         return false;
     }
     if (m_connection && (strcmp(m_host, target.host) != 0 || m_port != target.port || m_secure != target.secure))
@@ -731,7 +708,7 @@ bool RangeClient::fetch(const char* url, const char* extraHeaders, long long sta
     request += "\r\n";
     if (!c.writeAll(request.c_str(), static_cast<int>(request.size())))
     {
-        _snprintf(error, errorSize, tr("No se pudo enviar la peticion a %s"), target.host);
+        _snprintf(error, errorSize, tr(Msg::RequestSendFailed), target.host);
         close();
         return false;
     }
@@ -741,7 +718,7 @@ bool RangeClient::fetch(const char* url, const char* extraHeaders, long long sta
     int filled = 0, bodyStart = 0;
     if (!readHead(c, head.data(), kHead, &filled, &bodyStart))
     {
-        _snprintf(error, errorSize, tr("%s no contesto"), target.host);
+        _snprintf(error, errorSize, tr(Msg::NoAnswer), target.host);
         close();
         return false;
     }
@@ -750,12 +727,12 @@ bool RangeClient::fetch(const char* url, const char* extraHeaders, long long sta
     sscanf(head.data(), "HTTP/%*d.%*d %d", &status);
     char value[64];
     header(head.data(), "Content-Length", value, sizeof(value));
-    const long long contentLength = value[0] ? _atoi64(value) : -1;
+    const long long contentLength = value[0] ? strtoll(value, NULL, 10) : -1;
     header(head.data(), "Connection", value, sizeof(value));
     const bool closeAfter = _stricmp(value, "close") == 0;
     if (status != 206 || contentLength != length)
     {
-        _snprintf(error, errorSize, tr("%s respondio %d (%I64d bytes en vez de %d)"), target.host, status, contentLength,
+        _snprintf(error, errorSize, tr(Msg::HttpLengthMismatch), target.host, status, contentLength,
                   length);
         close();
         return false;
@@ -769,7 +746,7 @@ bool RangeClient::fetch(const char* url, const char* extraHeaders, long long sta
         const int n = c.read(out + got, length - got);
         if (n <= 0)
         {
-            _snprintf(error, errorSize, tr("Se corto la conexion con %s"), target.host);
+            _snprintf(error, errorSize, tr(Msg::ConnectionToHostDropped), target.host);
             close();
             return false;
         }

@@ -1,7 +1,8 @@
-# Generates xbox_imports.asm: one __imp__Name@N pointer per Win32 import the
+# Generates XboxImports.asm: one __imp__Name@N pointer per Win32 import the
 # modern CRT references, each pointing at the static _Name@N implementation
-# (from XAPI or xbox_crt_shim.cpp). Input: xbox_imports.txt, one Name@N per line.
-param([string]$List = "$PSScriptRoot\xbox_imports.txt", [string]$Out = "$PSScriptRoot\xbox_imports.asm")
+# (from XAPI or src/runtime/XboxCrtShim.cpp). Input: src/runtime/XboxImports.txt,
+# one Name@N per line.
+param([string]$List = "$PSScriptRoot\..\src\runtime\XboxImports.txt", [string]$Out = "XboxImports.asm")
 
 $names = Get-Content $List | Where-Object { $_ -and -not $_.StartsWith('#') } | ForEach-Object { $_.Trim() } | Sort-Object -Unique
 $sb = New-Object System.Text.StringBuilder

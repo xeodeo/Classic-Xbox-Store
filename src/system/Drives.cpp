@@ -6,9 +6,14 @@
 #include <stdio.h>
 #include <string.h>
 
+#ifdef XBOX_RXDK
+// RXDK declares the kernel exports; XeImageFileName is ANSI_STRING[1] there.
+typedef ANSI_STRING KernelString;
+#define XBOX_IMAGE_FILE_NAME (XeImageFileName[0])
+#else
 namespace
 {
-// ANSI_STRING del kernel.
+// Kernel ANSI_STRING.
 struct KernelString
 {
     USHORT Length;
@@ -19,14 +24,16 @@ struct KernelString
 
 extern "C" __declspec(dllimport) LONG __stdcall IoCreateSymbolicLink(KernelString* link, KernelString* device);
 extern "C" __declspec(dllimport) LONG __stdcall IoDeleteSymbolicLink(KernelString* link);
-// El XBE que se esta ejecutando, como ruta de dispositivo:
+// The running XBE, as a device path:
 // "\Device\Harddisk0\Partition1\Apps\ClassicXboxStore\default.xbe".
 extern "C" __declspec(dllimport) KernelString XeImageFileName;
+#define XBOX_IMAGE_FILE_NAME XeImageFileName
+#endif
 
 namespace
 {
-// Particiones del disco de la Xbox: 1 = E, 6 = F, 7 = G (F y G solo existen
-// con discos grandes y un BIOS/kernel que las active).
+// Xbox disk partitions: 1 = E, 6 = F, 7 = G (F and G exist only with large
+// disks and a BIOS or kernel that enables them).
 const struct { char letter; const char* device; } kPartitions[Drives::kDriveCount] = {
     {'E', "\\Device\\Harddisk0\\Partition1"},
     {'F', "\\Device\\Harddisk0\\Partition6"},
@@ -57,18 +64,31 @@ bool fileExists(const char* path)
     return GetFileAttributesA(path) != (DWORD)-1;
 }
 
-// Juegos dentro de `folder` (cada subcarpeta con default.xbe). Devuelve cuantos.
-// "F:\Apps", "E:\Applications", "F:\Aplicaciones"... -> aplicaciones, no juegos.
+// "F:\Apps", "E:\Applications", "F:\Aplicaciones"... -> applications, not games.
 bool isAppFolder(const char* folder)
 {
     const char* name = strrchr(folder, '\\');
     name = name ? name + 1 : folder;
-    if (_strnicmp(name, "apl", 3) == 0) return true;   // Aplicaciones
+    if (_strnicmp(name, "apl", 3) == 0) return true;   // Aplicaciones (Spanish)
     for (; *name; ++name)
         if (_strnicmp(name, "app", 3) == 0) return true;   // Apps, Applications, MyApps
     return false;
 }
 
+bool hasImage(const char* folder)
+{
+    char pattern[160];
+    _snprintf(pattern, sizeof(pattern), "%s\\*.iso", folder);
+    pattern[sizeof(pattern) - 1] = 0;
+    WIN32_FIND_DATAA fd;
+    HANDLE h = FindFirstFileA(pattern, &fd);
+    if (h == INVALID_HANDLE_VALUE)
+        return false;
+    FindClose(h);
+    return true;
+}
+
+// Games inside `folder` (each subfolder with a default.xbe or an XISO image). Returns the count.
 int scanGameFolder(const char* folder, char drive)
 {
     const bool app = isAppFolder(folder);
@@ -84,10 +104,13 @@ int scanGameFolder(const char* folder, char drive)
     {
         if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || fd.cFileName[0] == '.')
             continue;
-        char xbe[160];
-        _snprintf(xbe, sizeof(xbe), "%s\\%s\\default.xbe", folder, fd.cFileName);
+        char game[160], xbe[176];
+        _snprintf(game, sizeof(game), "%s\\%s", folder, fd.cFileName);
+        game[sizeof(game) - 1] = 0;
+        _snprintf(xbe, sizeof(xbe), "%s\\default.xbe", game);
         xbe[sizeof(xbe) - 1] = 0;
-        if (!fileExists(xbe))
+        const bool image = !fileExists(xbe);
+        if (image && !hasImage(game))
             continue;
         ++found;
         if (s_gameCount < Drives::kMaxGames)
@@ -97,6 +120,7 @@ int scanGameFolder(const char* folder, char drive)
             g.name[sizeof(g.name) - 1] = 0;
             g.drive = drive;
             g.app = app;
+            g.image = image;
             _snprintf(g.folder, sizeof(g.folder), "%s", folder);
             g.folder[sizeof(g.folder) - 1] = 0;
         }
@@ -105,8 +129,8 @@ int scanGameFolder(const char* folder, char drive)
     return found;
 }
 
-// Cada carpeta de primer nivel de la unidad que tenga juegos dentro
-// (E:\Games, F:\Juegos, ...) se apunta como carpeta de juegos.
+// Each top-level folder of the drive with games inside (E:\Games,
+// F:\Juegos, ...) is recorded as a games folder.
 void scanDrive(char letter)
 {
     char pattern[8];
@@ -174,10 +198,10 @@ void mount()
     for (int i = 0; i < kDriveCount; ++i)
         mountOne(kPartitions[i].letter, kPartitions[i].device);
 
-    // D: a la carpeta del XBE. Algunos paneles (UnleashX, XBMC...) dejan D: en
-    // el lector de DVD, y entonces no se encuentra lo que va junto al
-    // default.xbe (ia_session.json). Igual que XboxGameDrive en OptiCraft.
-    const KernelString& image = XeImageFileName;
+    // D: to the XBE folder. Some dashboards (UnleashX, XBMC...) leave D: on the
+    // DVD drive, and then files next to default.xbe (ia_session.json) are not
+    // found. Same as XboxGameDrive in OptiCraft.
+    const KernelString& image = XBOX_IMAGE_FILE_NAME;
     if (image.Buffer == nullptr || image.Length == 0) return;
     int slash = -1;
     for (int i = 0; i < image.Length; ++i)

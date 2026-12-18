@@ -1,56 +1,57 @@
 #pragma once
 
 #include "store/Catalog.h"
+#include "store/DownloadQueue.h"
 
-// Descarga e instalacion de un juego, en un hilo propio:
-//   1. baja la ISO de dentro del ZIP (archive.org la saca del ZIP por su lado);
-//   2. se salta la particion de video del principio (redump: 0x18300000) y
-//      guarda la del juego en trozos de menos de 4 GB (limite de FATX) en
-//      <unidad>:\Games\_cxs_tmp;
-//   3. en cuanto llega el arbol de directorios (XDVDFS) sabe donde acaba el
-//      ultimo archivo y corta la descarga ahi: el relleno del final no se baja;
-//   4. copia los archivos a <unidad>:\Games\<juego> y borra los trozos.
+#include <optional>
+#include <vector>
+
+// Downloads and installs a game on its own thread:
+//   - fetches the ZIP and inflates the ISO inside it locally;
+//   - skips the video partition at the start (redump: 0x18300000) and stores
+//     the game partition in parts under 4 GB (the FATX limit) in
+//     <drive>:\Games\_cxs_tmp\<entry>;
+//   - once the directory tree (XDVDFS) arrives, knows where the last file ends
+//     and stops the download there: trailing padding is not fetched;
+//   - copies the files to <drive>:\Games\<game> and deletes the parts.
+// Each queue entry keeps its own parts and checkpoint, so a paused or failed
+// download continues where it stopped.
 namespace Installer
 {
-enum class Phase { Idle, Starting, Downloading, Installing, Done, Failed, Cancelled };
+enum class Phase { Idle, Starting, Downloading, Installing, Done, Paused, Failed, Cancelled };
 
 struct Progress
 {
     Phase phase = Phase::Idle;
-    long long done = 0;        // bytes de la fase actual
-    long long total = 0;       // -1 si aun no se sabe
-    float speed = 0;           // bytes/s (descarga)
-    char text[160] = "";       // que esta haciendo, en español
-    char folder[96] = "";      // carpeta final, p. ej. "F:\Games\Halo 2"
+    long long done = 0;        // bytes of the current phase
+    long long total = 0;       // -1 while unknown
+    float speed = 0;           // bytes/s (download)
+    char text[160] = "";       // current activity, in the UI language
+    char folder[96] = "";      // final folder, e.g. "F:\Games\Halo 2"
     const ArtIndex::Entry* art = nullptr;
     char title[96] = "";
-    char detail[96] = "";      // medidas: en que se va el tiempo
-    char route[64] = "";       // por donde baja: "directo" o "proxy ip:puerto + directo"
+    char detail[96] = "";      // where the time goes
+    char route[64] = "";       // download route: "direct" or "proxy ip:port + direct"
 };
 
-// Empieza a instalar en la unidad `drive` ('E', 'F', 'G'). Falso si ya hay una en marcha.
-bool start(const Catalog::Game& game, char drive);
+// Installs the entry on drive `drive` ('E', 'F', 'G'), continuing from its
+// checkpoint if one was saved. False if an install is already running.
+bool start(DownloadQueue::EntryId id, const Catalog::Game& game, char drive);
+// Stops at the next safe point and keeps the data: the phase becomes Paused.
+void pause();
+// Stops and deletes the data: the phase becomes Cancelled.
 void cancel();
 Progress progress();
-// Vuelve a Idle tras Done/Failed/Cancelled.
-void dismiss();
-
-// Descarga a medias que se puede seguir (quedo un punto de control al cerrar la
-// tienda, apagar la consola o fallar la red).
-struct Pending
+// Back to Idle after Done, Paused, Failed or Cancelled; gives the final progress.
+// None while the install thread is still finishing.
+std::optional<Progress> dismiss();
+// Deletes the parts, checkpoint and partly copied files of an entry that is not running.
+void discard(DownloadQueue::EntryId id, char drive);
+struct Owner
 {
-    char title[96] = "";
-    char folder[96] = "";
-    long long written = 0;       // bytes guardados en disco
-    long long isoPosition = 0;   // por donde iba la ISO
-    bool installing = false;     // ya estaba descargado: solo falta copiar
-    const ArtIndex::Entry* art = nullptr;
+    DownloadQueue::EntryId id;
+    char drive;
 };
-bool pending(Pending& out);
-bool resume();            // sigue la descarga a medias
-void discardPending();    // borra lo descargado y el punto de control
-
-// Borra los trozos que dejo una descarga interrumpida (por ejemplo, salir con
-// la combinacion de botones a mitad): <unidad>:\Games\_cxs_tmp. Al arrancar.
-void cleanupLeftovers();
+// At startup: deletes parts and checkpoints that no entry in `keep` owns.
+void cleanupLeftovers(const std::vector<Owner>& keep);
 }

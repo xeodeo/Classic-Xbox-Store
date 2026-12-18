@@ -1,4 +1,4 @@
-// XboxP3Math.c — Pentium III replacements for UCRT math routines.
+// Pentium III replacements for UCRT math routines.
 //
 // The Xbox CPU has SSE but no SSE2. The VS2022 UCRT is built for SSE2, and a
 // few of its routines do double arithmetic in SSE2 registers with no CPU
@@ -6,10 +6,10 @@
 // hook). xemu executes SSE2 anyway; a real console faults on the first one.
 // These definitions are linked ahead of libucrt, so the library objects are
 // never pulled in. They use integer registers and the x87 unit only; built
-// with /arch:IA32 (see xbox.cmake).
+// with /arch:IA32 (see CMakeLists.txt).
 //
 // Data-movement-only SSE2 in the rest of the CRT (movsd/movq/movlpd copies)
-// is rewritten to SSE1 after linking: scripts/xbox/patch_sse2_moves.ps1.
+// is rewritten to SSE1 after linking: scripts/patch_sse2_moves.ps1.
 #ifdef XBOX_PLATFORM
 
 #include <errno.h>
@@ -165,7 +165,7 @@ __declspec(naked) void __cdecl _libm_sse2_log10_precise(void)
 #endif // XBOX_PLATFORM
 
 #ifdef XBOX_PLATFORM
-// Code cave for scripts/xbox/patch_sse2_moves.ps1. SSE2 instructions that have
+// Code cave for scripts/patch_sse2_moves.ps1. SSE2 instructions that have
 // no same-length SSE1 twin (cvttsd2si r32,m64 in the UCRT's float formatter)
 // are replaced by a call into x87 stubs the script writes here. 512 bytes of
 // int3; the linker keeps it through the /INCLUDE directive.

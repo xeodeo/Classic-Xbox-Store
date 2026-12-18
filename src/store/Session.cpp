@@ -23,14 +23,14 @@ const char kPcPath[] = "D:\\ia_session.json";
 bool s_loaded;
 std::string s_user;
 std::string s_cookie;
-const char* s_source = "";
+std::optional<Session::Source> s_source;
 
 Lock s_lock;
 volatile Session::Login s_login = Session::Login::Idle;
 char s_loginMessage[160];
 std::string s_loginEmail, s_loginPassword;
 
-// Siguiente cadena JSON a partir de `p` (sin escapes raros: cookies y correos).
+// Next JSON string from `p` (no unusual escapes: cookies and email addresses).
 bool nextString(const char*& p, const char* end, std::string& out)
 {
     while (p < end && *p != '"') {
@@ -45,7 +45,7 @@ bool nextString(const char*& p, const char* end, std::string& out)
     return true;
 }
 
-// "clave": "valor" dentro de `text`. Falso si no esta.
+// "key": "value" inside `text`. False if absent.
 bool stringField(const std::string& text, const char* key, std::string& out)
 {
     const std::string quoted = std::string("\"") + key + "\"";
@@ -58,7 +58,7 @@ bool stringField(const std::string& text, const char* key, std::string& out)
     return nextString(p, end, out);
 }
 
-// Lee el objeto "cookies": {"nombre": "valor", ...} y lo pasa a "a=b; c=d".
+// Reads the "cookies": {"name": "value", ...} object and turns it into "a=b; c=d".
 std::string cookiesFrom(const std::string& text)
 {
     const size_t at = text.find("\"cookies\"");
@@ -80,16 +80,16 @@ void load()
     s_loaded = true;
     s_user.clear();
     s_cookie.clear();
-    s_source = "";
+    s_source.reset();
     std::vector<unsigned char> bytes;
-    // La de la consola primero: si inicias sesion aqui, manda sobre la copiada del PC.
-    if (Files::readAll(kConsolePath, bytes)) s_source = "consola";
-    else if (Files::readAll(kPcPath, bytes)) s_source = "PC";
+    // The console file first: signing in here overrides the copy from the PC.
+    if (Files::readAll(kConsolePath, bytes)) s_source = Session::Source::Console;
+    else if (Files::readAll(kPcPath, bytes)) s_source = Session::Source::Pc;
     else return;
     const std::string text(bytes.begin(), bytes.end());
     stringField(text, "username", s_user);
     const std::string header = cookiesFrom(text);
-    if (header.find("logged-in-sig=") == std::string::npos) return;   // sin firma no vale
+    if (header.find("logged-in-sig=") == std::string::npos) return;   // not valid without a signature
     s_cookie = "Cookie: " + header + "\r\n";
 }
 
@@ -108,7 +108,7 @@ DWORD WINAPI loginThread(void*)
         email.swap(s_loginEmail);
         password.swap(s_loginPassword);
     }
-    const std::string body = "email=" + Catalog::urlEncode(email) + "&password=" + Catalog::urlEncode(password);
+    std::string body = "email=" + Catalog::urlEncode(email) + "&password=" + Catalog::urlEncode(password);
     password.assign(password.size(), '\0');
     unsigned char* data = nullptr;
     int length = 0;
@@ -118,22 +118,23 @@ DWORD WINAPI loginThread(void*)
                                        "Content-Type: application/x-www-form-urlencoded\r\n", body.data(),
                                        static_cast<int>(body.size()), 64 * 1024, &data, &length, &response, error,
                                        sizeof(error));
+    body.assign(body.size(), '\0');
     if (!ok) {
-        // Con datos que no valen, archive.org responde 401.
-        Log::write("sesion: no se pudo iniciar (HTTP %d, %s)", response.status, error);
-        setLogin(Session::Login::Failed, response.status == 401 ? tr("Correo o contraseña incorrectos")
-                                                                 : tr("No se pudo conectar con archive.org"));
+        // With invalid credentials archive.org answers 401.
+        Log::write("session: sign-in failed (HTTP %d, %s)", response.status, error);
+        setLogin(Session::Login::Failed, response.status == 401 ? tr(Msg::LoginWrongCredentials)
+                                                                 : tr(Msg::LoginCannotConnect));
         return 0;
     }
     const std::string reply(reinterpret_cast<char*>(data), length);
     free(data);
     const std::string cookies = cookiesFrom(reply);
     if (reply.find("\"success\":true") == std::string::npos || cookies.find("logged-in-sig=") == std::string::npos) {
-        Log::write("sesion: respuesta sin cookies");
-        setLogin(Session::Login::Failed, tr("archive.org no devolvio la sesion"));
+        Log::write("session: response has no cookies");
+        setLogin(Session::Login::Failed, tr(Msg::LoginNoSession));
         return 0;
     }
-    // Mismo formato que el ia_session.json de Classic Xbox Loader.
+    // Same format as the ia_session.json of Classic Xbox Loader.
     std::string cookieObject;
     const char* p = reply.c_str() + reply.find("\"cookies\"");
     p = strchr(p, '{');
@@ -144,13 +145,13 @@ DWORD WINAPI loginThread(void*)
     const std::string file = "{\"logged_in\": true, \"username\": \"" + (screenName.empty() ? email : screenName) +
                              "\", \"cookies\": " + cookieObject + "}";
     if (!Files::writeDurable(kConsolePath, file.data(), file.size())) {
-        setLogin(Session::Login::Failed, tr("No se pudo guardar la sesion en el disco"));
+        setLogin(Session::Login::Failed, tr(Msg::LoginCannotSave));
         return 0;
     }
     load();
-    Log::write("sesion: iniciada como %s", s_user.c_str());
+    Log::write("session: signed in as %s", s_user.c_str());
     char message[160];
-    _snprintf(message, sizeof(message), tr("Sesion iniciada: %s"), s_user.c_str());
+    _snprintf(message, sizeof(message), tr(Msg::LoginDone), s_user.c_str());
     setLogin(Session::Login::Ok, message);
     return 0;
 }
@@ -181,24 +182,27 @@ const char* cookieHeader()
     return s_cookie.c_str();
 }
 
-const char* source()
+std::optional<Source> source()
 {
     if (!s_loaded) load();
-    return s_cookie.empty() ? "" : s_source;
+    return s_cookie.empty() ? std::nullopt : s_source;
 }
 
-void startLogin(const char* email, const char* password)
+bool startLogin(const char* email, const char* password)
 {
-    if (s_login == Login::Working) return;
     {
+        // Checked and set together: the console keyboard and the web page can both start one.
         Guard guard(s_lock);
+        if (s_login == Login::Working) return false;
         s_loginEmail = email;
         s_loginPassword = password;
+        _snprintf(s_loginMessage, sizeof(s_loginMessage) - 1, "%s", tr(Msg::SigningIn));
+        s_login = Login::Working;
     }
-    setLogin(Login::Working, tr("Iniciando sesion en archive.org..."));
     HANDLE h = CreateThread(NULL, 256 * 1024, loginThread, NULL, 0, NULL);
     if (h) CloseHandle(h);
-    else setLogin(Login::Failed, tr("No se pudo iniciar sesion"));
+    else setLogin(Login::Failed, tr(Msg::SignInFailed));
+    return true;
 }
 
 Login loginState()
@@ -211,11 +215,17 @@ const char* loginMessage()
     return s_loginMessage;
 }
 
+std::string loginMessageText()
+{
+    Guard guard(s_lock);
+    return s_loginMessage;
+}
+
 void logout()
 {
     DeleteFileA(kConsolePath);
     load();
-    Log::write("sesion: cerrada en la consola");
+    Log::write("session: signed out on the console");
     setLogin(Login::Idle, "");
 }
 } // namespace Session

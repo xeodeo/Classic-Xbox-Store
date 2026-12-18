@@ -1,13 +1,14 @@
-"""Crea assets/data/artindex.tsv: de cada juego de redump, su arte en el
-repositorio de MobCat (https://github.com/MobCat/MobCats-original-xbox-game-list).
+"""Create assets/data/artindex.tsv: for each redump game, its art in the
+MobCat repository (https://github.com/MobCat/MobCats-original-xbox-game-list).
 
     python scripts/make_art_index.py
 
-Una linea por juego, separada por tabuladores:
-    nombre redump (= nombre del ZIP sin .zip)  XMID  TitleID  portada  fondo  icono
-Las tres rutas son relativas a las carpetas thumbnail/, background/ e icon/ del
-repositorio, y van vacias si ese arte no existe (la Xbox no pide lo que no hay).
-Se ejecuta a mano cuando MobCat actualice su base; no forma parte de la compilacion.
+One tab-separated line per game:
+    redump name (= ZIP name without .zip)  XMID  TitleID  cover  background  icon
+The three paths are relative to the thumbnail/, background/ and icon/ folders of
+the repository, and are empty when that art does not exist (the Xbox does not
+request what is absent). Run by hand when MobCat updates the repository; not
+part of the build.
 """
 import json
 import os
@@ -26,16 +27,16 @@ def get(url, attempts=4):
         try:
             with urllib.request.urlopen(req, timeout=60) as r:
                 return r.read()
-        except Exception as e:   # cortes a mitad (IncompleteRead) incluidos
+        except Exception as e:   # includes truncated reads (IncompleteRead)
             if attempt == attempts - 1:
                 raise
-            print(f'reintento {attempt + 1}: {e}')
+            print(f'retry {attempt + 1}: {e}')
 
 
 def tree(folder_sha):
     t = json.loads(get(f'https://api.github.com/repos/{REPO}/git/trees/{folder_sha}?recursive=1'))
     if t.get('truncated'):
-        raise SystemExit('GitHub corto la lista de archivos: hay que paginar')
+        raise SystemExit('GitHub truncated the file list: pagination is needed')
     return {e['path'] for e in t['tree'] if e['type'] == 'blob'}
 
 
@@ -59,7 +60,7 @@ def main():
         base = f'{xmid[:2]}/{xmid}.jpg'
         if base in thumbs:
             return base
-        # Sin portada base: la primera variante de region (MS10003W-PAL-GBR.jpg...).
+        # No base cover: take the first regional variant (MS10003W-PAL-GBR.jpg...).
         variants = sorted(p for p in thumbs if p.startswith(f'{xmid[:2]}/{xmid}-'))
         return variants[0] if variants else ''
 
@@ -72,14 +73,14 @@ def main():
         bg = f'{tid[:4]}/{tid}.jpg' if tid and f'{tid[:4]}/{tid}.jpg' in backgrounds else ''
         icon = f'{tid[:4]}/{tid}.png' if tid and f'{tid[:4]}/{tid}.png' in icons else ''
         lines.append('\t'.join([name, xmid, tid, thumb_for(xmid), bg, icon]))
-    # Ordenado por bytes: la Xbox busca con busqueda binaria (strcmp).
+    # Sorted by bytes: the Xbox uses binary search (strcmp).
     lines.sort(key=lambda s: s.split('\t', 1)[0].encode('utf-8'))
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
     with open(OUT, 'w', encoding='utf-8', newline='\n') as f:
         f.write('\n'.join(lines) + '\n')
     with_thumb = sum(1 for l in lines if l.split('\t')[3])
     with_bg = sum(1 for l in lines if l.split('\t')[4])
-    print(f'{len(lines)} juegos, {with_thumb} con portada, {with_bg} con fondo -> {os.path.normpath(OUT)}')
+    print(f'{len(lines)} games, {with_thumb} with a cover, {with_bg} with a background -> {os.path.normpath(OUT)}')
 
 
 if __name__ == '__main__':
