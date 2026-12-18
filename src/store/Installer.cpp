@@ -17,6 +17,7 @@
 #include <string.h>
 
 #include <algorithm>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -34,6 +35,8 @@ Lock s_lock;
 Installer::Progress s_progress;
 volatile LONG s_busy;
 volatile LONG s_cancel;
+volatile LONG s_pause;
+DownloadQueue::EntryId s_id;
 Catalog::Game s_game;
 char s_drive;
 
@@ -486,17 +489,17 @@ struct Download
     unsigned char ring[32768];         // last 32 KB of ISO (the zlib window)
     long long lastCheckpoint = 0;
     bool networkFailure = false;       // the network failed: the download can be resumed
+    bool paused = false;               // stopped on request; the data is kept
 };
 
 const int kInflateChunk = 256 * 1024;
 
-// Every 128 MB of ISO a checkpoint is stored in T:\cxs_resume.bin, at a
+// Every 128 MB of ISO a checkpoint is stored in T:\cxs_resume_<entry>.bin, at a
 // deflate block boundary (as in the zlib zran example): the ZIP position, the
 // spare bits of the last byte, the ISO position, the data on disk and the last
 // 32 KB of ISO (the zlib dictionary). That allows inflating to continue from
 // there even after the console was switched off.
 
-const char kResumePath[] = "T:\\cxs_resume.bin";
 const unsigned kResumeMagic = 0x32535843;   // "CXS2"
 const long long kCheckpointEvery = 128LL * 1024 * 1024;
 const int kWindow = 32768;
@@ -521,17 +524,37 @@ struct ResumeState
     unsigned char window[kWindow];
 };
 
-bool loadResume(ResumeState& out)
+struct Path
+{
+    char text[64];
+};
+
+Path resumePath(DownloadQueue::EntryId id)
+{
+    Path p;
+    _snprintf(p.text, sizeof(p.text), "T:\\cxs_resume_%u.bin", id.value);
+    return p;
+}
+
+// Part files of one queue entry: several unfinished downloads can be kept.
+Path tempFolder(char drive, DownloadQueue::EntryId id)
+{
+    Path p;
+    _snprintf(p.text, sizeof(p.text), "%c:\\Games\\_cxs_tmp\\%u", drive, id.value);
+    return p;
+}
+
+bool loadResume(DownloadQueue::EntryId id, ResumeState& out)
 {
     std::vector<unsigned char> bytes;
-    if (!Files::readAll(kResumePath, bytes) || bytes.size() != sizeof(ResumeState)) return false;
+    if (!Files::readAll(resumePath(id).text, bytes) || bytes.size() != sizeof(ResumeState)) return false;
     memcpy(&out, bytes.data(), sizeof(ResumeState));
     return out.magic == kResumeMagic;
 }
 
 void deleteResume()
 {
-    DeleteFileA(kResumePath);
+    DeleteFileA(resumePath(s_id).text);
 }
 
 char s_folder[96];   // final folder of the running install
@@ -706,7 +729,7 @@ void checkpoint(Download& d)
     st->gameOffset = d.gameOffset;
     st->written = d.parts->flushed();
     for (int i = 0; i < kWindow; ++i) st->window[i] = d.ring[(d.position - kWindow + i) % kWindow];
-    if (Files::writeDurable(kResumePath, st, sizeof(*st)))
+    if (Files::writeDurable(resumePath(s_id).text, st, sizeof(*st)))
         Log::write("install: checkpoint: ZIP %I64d, ISO %I64d MB, saved %I64d MB", d.consumed,
                    d.position >> 20, st->written >> 20);
     delete st;
@@ -716,6 +739,10 @@ bool consume(Download& d, const unsigned char* data, int length)
 {
     if (s_cancel) return false;
     if (d.stored) {
+        if (s_pause) {
+            d.paused = true;   // a stored ZIP has no checkpoints: it starts over when resumed
+            return false;
+        }
         d.consumed += length;
         const bool go = iso(d, data, length);
         report(d);
@@ -737,8 +764,13 @@ bool consume(Download& d, const unsigned char* data, int length)
             remember(d, d.out, produced);
             if (!iso(d, d.out, produced)) return false;
         }
-        if ((d.zs.data_type & 128) && !(d.zs.data_type & 64) && d.position - d.lastCheckpoint >= kCheckpointEvery)
+        const bool boundary = (d.zs.data_type & 128) && !(d.zs.data_type & 64);
+        if (boundary && s_pause) {
             checkpoint(d);
+            d.paused = true;
+            return false;
+        }
+        if (boundary && d.position - d.lastCheckpoint >= kCheckpointEvery) checkpoint(d);
         if (ret == Z_STREAM_END) {
             d.streamEnd = true;
         } else if (ret != Z_OK && ret != Z_BUF_ERROR) {
@@ -997,12 +1029,13 @@ bool download(const std::string& url, Download& d, const ResumeState* resume)
         }
         const int slot = static_cast<int>(segment % kMaxAhead);
         const DWORD waitStart = GetTickCount();
-        while (!f->ready[slot] && !f->stop && !s_cancel) {
+        while (!f->ready[slot] && !f->stop && !s_cancel && !s_pause) {
             Sleep(5);
             report(d);
         }
         d.waitMs += GetTickCount() - waitStart;
-        if (s_cancel || !f->ready[slot]) break;   // cancelled, or the workers failed
+        if (!s_cancel && !f->ready[slot] && s_pause) d.paused = true;   // continues from the last checkpoint
+        if (s_cancel || !f->ready[slot]) break;   // cancelled, paused, or the workers failed
         unsigned char* buffer = f->data[slot];
         const int length = f->length[slot];
         f->data[slot] = nullptr;
@@ -1030,12 +1063,13 @@ bool download(const std::string& url, Download& d, const ResumeState* resume)
 
     // Stop the workers (at most the time of their current request).
     InterlockedExchange(&f->stop, 1);
-    if (!ok && !s_cancel && !d.error[0] && f->error[0]) {
+    if (!ok && !s_cancel && !d.paused && !d.error[0] && f->error[0]) {
         _snprintf(d.error, sizeof(d.error), "%s", f->error);
         d.networkFailure = true;
     }
-    if (!ok && !s_cancel && !d.error[0]) d.networkFailure = true;   // interrupted without a specific cause
-    setPhase(Installer::Phase::Downloading, ok ? tr(Msg::FinishingDownload) : tr(Msg::ClosingConnections));
+    if (!ok && !s_cancel && !d.paused && !d.error[0]) d.networkFailure = true;   // interrupted without a specific cause
+    if (!d.paused)
+        setPhase(Installer::Phase::Downloading, ok ? tr(Msg::FinishingDownload) : tr(Msg::ClosingConnections));
     while (f->running) Sleep(20);
     for (int i = 0; i < kMaxAhead; ++i) free(f->data[i]);
     d.fetchedKB = nullptr;
@@ -1047,7 +1081,7 @@ bool download(const std::string& url, Download& d, const ResumeState* resume)
     if (!d.stored) inflateEnd(&d.zs);
     free(d.out);
     d.out = nullptr;
-    if (!ok && !s_cancel) fail(d.error[0] ? d.error : tr(Msg::DownloadInterrupted));
+    if (!ok && !s_cancel && !d.paused) fail(d.error[0] ? d.error : tr(Msg::DownloadInterrupted));
     return ok;
 }
 
@@ -1106,7 +1140,7 @@ bool extract(Parts& parts, std::vector<FileEntry> files, const char* folder)
     std::vector<unsigned char> buffer(1024 * 1024);
     int skipped = 0;
     for (const FileEntry& f : files) {
-        if (s_cancel) return false;
+        if (s_cancel || s_pause) return false;
         std::string path = std::string(folder) + "\\" + f.path;
         if (f.directory) {
             CreateDirectoryA(path.c_str(), NULL);
@@ -1131,7 +1165,7 @@ bool extract(Parts& parts, std::vector<FileEntry> files, const char* folder)
         unsigned left = f.size;
         bool ok = true;
         while (left > 0 && ok) {
-            if (s_cancel) {
+            if (s_cancel || s_pause) {
                 ok = false;
                 break;
             }
@@ -1147,7 +1181,7 @@ bool extract(Parts& parts, std::vector<FileEntry> files, const char* folder)
         if (ok) ok = FlushFileBuffers(out) != 0;
         CloseHandle(out);
         if (!ok) {
-            if (!s_cancel) {
+            if (!s_cancel && !s_pause) {
                 char text[160];
                 _snprintf(text, sizeof(text), tr(Msg::CopyFailed), f.path.c_str());
                 fail(text);
@@ -1189,27 +1223,15 @@ void run()
         return;
     }
 
-    char games[16], temp[96];
+    char games[16];
     _snprintf(games, sizeof(games), "%c:\\Games", s_drive);
     Files::makeDirectories(games);
-    _snprintf(temp, sizeof(temp), "%s\\_cxs_tmp", games);
-    if (s_resume) {
-        _snprintf(s_folder, sizeof(s_folder), "%s", s_resume->folder);
-    } else {
-        // Unused final folder: "F:\Games\Halo 2", or "Halo 2 (2)" if it exists.
-        const std::string name = folderName(s_game.title);
-        _snprintf(s_folder, sizeof(s_folder), "%s\\%s", games, name.c_str());
-        for (int n = 2; Files::exists(s_folder) && n < 100; ++n)
-            _snprintf(s_folder, sizeof(s_folder), "%s\\%s (%d)", games, name.substr(0, 36).c_str(), n);
-    }
-    char folder[96];
-    _snprintf(folder, sizeof(folder), "%s", s_folder);
-    {
-        Guard guard(s_lock);
-        _snprintf(s_progress.folder, sizeof(s_progress.folder), "%s", folder);
-    }
+    const Path temp = tempFolder(s_drive, s_id);
+    // The final folder is chosen when copying starts: paused entries with the same
+    // title must not share one.
+    _snprintf(s_folder, sizeof(s_folder), "%s", s_resume && s_resume->stage == 1 ? s_resume->folder : "");
 
-    Parts parts(temp);
+    Parts parts(temp.text);
     if (s_resume ? !parts.openExisting(s_resume->written) : !parts.create()) {
         deleteResume();
         parts.removeAll();
@@ -1233,9 +1255,17 @@ void run()
         Log::write("install: cancelled, cleaned up");
         return;
     }
+    if (d.paused) {
+        // Without a checkpoint nothing can be continued: it starts over when resumed.
+        if (Files::exists(resumePath(s_id).text)) parts.close();
+        else parts.removeAll();
+        setPhase(Installer::Phase::Paused, tr(Msg::Paused));
+        Log::write("install: paused");
+        return;
+    }
     if (!ok) {   // download() already set the reason
         // If the network failed and there is a checkpoint, the download is kept for resuming.
-        if (d.networkFailure && Files::exists(kResumePath)) {
+        if (d.networkFailure && Files::exists(resumePath(s_id).text)) {
             parts.close();
             Installer::Progress text = Installer::progress();
             char message[200];
@@ -1251,6 +1281,7 @@ void run()
     if (alreadyDownloaded) d.needed = -1;   // the tree is read below, from the parts
     if (!parts.flush()) {
         parts.removeAll();
+        deleteResume();
         fail(tr(Msg::DiskWriteFailed));
         return;
     }
@@ -1259,6 +1290,7 @@ void run()
         long long end = 0;
         if (readTree(parts, d.files, &end) != Parse::Ok) {
             parts.removeAll();
+            deleteResume();
             fail(tr(Msg::DownloadedIsoNotXbox));
             return;
         }
@@ -1272,11 +1304,26 @@ void run()
         formatGb(gameBytes, gb, sizeof(gb));
         _snprintf(text, sizeof(text), tr(Msg::NotEnoughSpaceToInstall), s_drive, gb);
         parts.removeAll();
+        deleteResume();
         fail(text);
         return;
     }
 
-    // If copying is cut off, resuming is offered at startup: the parts stay until the end.
+    if (!s_folder[0]) {
+        // Unused final folder: "F:\Games\Halo 2", or "Halo 2 (2)" if it exists.
+        const std::string name = folderName(s_game.title);
+        _snprintf(s_folder, sizeof(s_folder), "%s\\%s", games, name.c_str());
+        for (int n = 2; Files::exists(s_folder) && n < 100; ++n)
+            _snprintf(s_folder, sizeof(s_folder), "%s\\%s (%d)", games, name.substr(0, 36).c_str(), n);
+    }
+    char folder[96];
+    _snprintf(folder, sizeof(folder), "%s", s_folder);
+    {
+        Guard guard(s_lock);
+        _snprintf(s_progress.folder, sizeof(s_progress.folder), "%s", folder);
+    }
+
+    // If copying is cut off, the entry continues from here: the parts stay until the end.
     {
         ResumeState* st = new ResumeState;
         memset(st, 0, sizeof(*st));
@@ -1291,7 +1338,7 @@ void run()
         st->written = parts.flushed();
         st->stage = 1;
         parts.sync();
-        Files::writeDurable(kResumePath, st, sizeof(*st));
+        Files::writeDurable(resumePath(s_id).text, st, sizeof(*st));
         delete st;
     }
 
@@ -1306,7 +1353,11 @@ void run()
             deleteResume();
             setPhase(Installer::Phase::Cancelled, tr(Msg::CancelledDeleted));
         } else {
-            parts.close();   // copy failed: the parts stay for resuming
+            parts.close();   // copy failed or paused: the parts stay for resuming
+            if (s_pause) {
+                setPhase(Installer::Phase::Paused, tr(Msg::Paused));
+                Log::write("install: paused while copying");
+            }
         }
         return;
     }
@@ -1332,6 +1383,7 @@ bool launch(const Catalog::Game& game, char drive)
     s_game = game;
     s_drive = drive;
     s_cancel = 0;
+    s_pause = 0;
     {
         Guard guard(s_lock);
         s_progress = Installer::Progress();
@@ -1346,6 +1398,10 @@ bool launch(const Catalog::Game& game, char drive)
     if (!h) {
         delete s_resume;
         s_resume = nullptr;
+        {
+            Guard guard(s_lock);
+            s_progress = Installer::Progress();   // Idle: the caller reports the failure
+        }
         InterlockedExchange(&s_busy, 0);
         return false;
     }
@@ -1353,76 +1409,67 @@ bool launch(const Catalog::Game& game, char drive)
     return true;
 }
 
-// Deletes the parts of an unfinished download and its checkpoint.
-void discardResumeFiles()
+void discardFiles(DownloadQueue::EntryId id, char drive)
 {
+    Parts parts(tempFolder(drive, id).text);
     ResumeState* st = new ResumeState;
-    if (loadResume(*st)) {
-        char temp[32];
-        _snprintf(temp, sizeof(temp), "%c:\\Games\\_cxs_tmp", st->drive);
-        Parts(temp).removeAll();
+    if (loadResume(id, *st) && st->stage == 1 && parts.openExisting(st->written)) {
+        // Stopped while copying: the files already copied are deleted too.
+        std::vector<FileEntry> files;
+        long long end = 0;
+        if (readTree(parts, files, &end) == Parse::Ok) {
+            Log::write("install: deleting partly installed folder %s", st->folder);
+            removeInstalled(st->folder, files);
+        }
     }
     delete st;
-    deleteResume();
+    parts.removeAll();
+    DeleteFileA(resumePath(id).text);
+}
+
+bool owned(const std::vector<Installer::Owner>& keep, DownloadQueue::EntryId id, std::optional<char> drive)
+{
+    for (const Installer::Owner& o : keep)
+        if (o.id == id && (!drive || o.drive == *drive)) return true;
+    return false;
+}
+
+// Entry id from a name made by tempFolder() or resumePath(): decimal digits up to `end`.
+std::optional<DownloadQueue::EntryId> entryId(const char* text, const char* end)
+{
+    if (end <= text || end - text > 10) return std::nullopt;
+    unsigned long long value = 0;
+    for (const char* c = text; c < end; ++c) {
+        if (*c < '0' || *c > '9') return std::nullopt;
+        value = value * 10 + static_cast<unsigned>(*c - '0');
+    }
+    if (value == 0 || value > 0xFFFFFFFFULL) return std::nullopt;
+    return DownloadQueue::EntryId{static_cast<uint32_t>(value)};
 }
 } // namespace
 
 namespace Installer
 {
-bool start(const Catalog::Game& game, char drive)
+bool start(DownloadQueue::EntryId id, const Catalog::Game& game, char drive)
 {
     if (InterlockedCompareExchange(&s_busy, 1, 0) != 0) return false;
-    Log::write("install: %s on %c:", game.file.c_str(), drive);
-    discardResumeFiles();   // a new download replaces the unfinished one
+    s_id = id;
+    ResumeState* st = new ResumeState;
+    if (loadResume(id, *st) && game.file == st->file && st->drive == drive) {
+        s_resume = st;
+        Log::write("install: resuming %s on %c:", game.file.c_str(), drive);
+    } else {
+        delete st;
+        discardFiles(id, drive);   // nothing usable to continue from
+        Log::write("install: %s on %c:", game.file.c_str(), drive);
+    }
     return launch(game, drive);
 }
 
-bool pending(Pending& out)
+void pause()
 {
-    out = Pending();
-    ResumeState* st = new ResumeState;
-    const bool ok = loadResume(*st);
-    if (ok) {
-        _snprintf(out.title, sizeof(out.title) - 1, "%s", st->title);
-        _snprintf(out.folder, sizeof(out.folder) - 1, "%s", st->folder);
-        out.written = st->written;
-        out.isoPosition = st->position;
-        out.installing = st->stage == 1;
-        std::string base = st->file;
-        if (base.size() > 4) base.resize(base.size() - 4);
-        out.art = ArtIndex::find(base.c_str());
-    }
-    delete st;
-    return ok;
-}
-
-bool resume()
-{
-    if (InterlockedCompareExchange(&s_busy, 1, 0) != 0) return false;
-    ResumeState* st = new ResumeState;
-    if (!loadResume(*st)) {
-        delete st;
-        InterlockedExchange(&s_busy, 0);
-        return false;
-    }
-    Catalog::Game game;
-    game.file = st->file;
-    game.title = st->title;
-    game.region = st->region;
-    game.collection = st->collection;
-    game.size = st->zipSize;
-    std::string base = game.file.size() > 4 ? game.file.substr(0, game.file.size() - 4) : game.file;
-    game.art = ArtIndex::find(base.c_str());
-    s_resume = st;
-    Log::write("install: resuming %s on %c:", game.file.c_str(), st->drive);
-    return launch(game, st->drive);
-}
-
-void discardPending()
-{
-    if (s_busy) return;
-    Log::write("install: discarding the unfinished download");
-    discardResumeFiles();
+    Log::write("install: paused by the user");
+    InterlockedExchange(&s_pause, 1);
 }
 
 void cancel()
@@ -1437,27 +1484,61 @@ Progress progress()
     return s_progress;
 }
 
-void cleanupLeftovers()
+void discard(DownloadQueue::EntryId id, char drive)
+{
+    if (s_busy && s_id == id) return;
+    Log::write("install: deleting the saved download of entry %u", id.value);
+    discardFiles(id, drive);
+}
+
+void cleanupLeftovers(const std::vector<Owner>& keep)
 {
     if (s_busy) return;
-    // Parts of a resumable download are left alone.
-    ResumeState* st = new ResumeState;
-    const char keep = loadResume(*st) ? st->drive : 0;
-    delete st;
     for (char drive = 'E'; drive <= 'G'; ++drive) {
-        if (drive == keep) continue;
-        char folder[32];
+        char folder[32], pattern[40];
         _snprintf(folder, sizeof(folder), "%c:\\Games\\_cxs_tmp", drive);
         if (!Files::exists(folder)) continue;
-        Log::write("install: deleting leftover part files in %s", folder);
-        Parts(folder).removeAll();
+        Parts(folder).removeAll();   // parts of the single download kept by earlier versions
+        _snprintf(pattern, sizeof(pattern), "%s\\*", folder);
+        WIN32_FIND_DATAA fd;
+        HANDLE h = FindFirstFileA(pattern, &fd);
+        if (h != INVALID_HANDLE_VALUE) {
+            do {
+                const auto id = entryId(fd.cFileName, fd.cFileName + strlen(fd.cFileName));
+                if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || fd.cFileName[0] == '.' ||
+                    (id && owned(keep, *id, drive)))
+                    continue;
+                char path[96];
+                _snprintf(path, sizeof(path), "%s\\%s", folder, fd.cFileName);
+                Log::write("install: deleting leftover part files in %s", path);
+                Parts(path).removeAll();
+            } while (FindNextFileA(h, &fd));
+            FindClose(h);
+        }
+        RemoveDirectoryA(folder);   // only succeeds when empty
+    }
+    WIN32_FIND_DATAA fd;
+    HANDLE h = FindFirstFileA("T:\\cxs_resume*.bin", &fd);
+    if (h != INVALID_HANDLE_VALUE) {
+        do {
+            // The pattern guarantees the name is at least "cxs_resume.bin".
+            const char* name = fd.cFileName + strlen("cxs_resume_");
+            const auto id = entryId(name, fd.cFileName + strlen(fd.cFileName) - strlen(".bin"));
+            if (id && owned(keep, *id, std::nullopt)) continue;
+            char path[64];
+            _snprintf(path, sizeof(path), "T:\\%s", fd.cFileName);
+            DeleteFileA(path);
+        } while (FindNextFileA(h, &fd));
+        FindClose(h);
     }
 }
 
-void dismiss()
+std::optional<Progress> dismiss()
 {
-    if (s_busy) return;
+    if (s_busy) return std::nullopt;
     Guard guard(s_lock);
+    const Progress last = s_progress;
     s_progress = Progress();
+    return last;
 }
 } // namespace Installer

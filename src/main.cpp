@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -97,6 +98,13 @@ enum class ArchiveState { Waiting, Checking, Ok, Failed };
 // Checks run on a worker thread so the UI does not freeze. The thread writes the
 // texts before changing the state; the UI only reads.
 volatile LONG g_drivesReady;
+// UI thread only. Loaded before the first scan, which gets a copy of the owners.
+DownloadQueue::Queue g_queue;
+const char kQueuePath[] = "T:\\cxs_queue.txt";
+// Entries whose saved downloads survive the cleanup at the first scan; none when
+// the queue file was damaged, so nothing is deleted.
+std::optional<std::vector<Installer::Owner>> g_cleanupKeep;
+bool g_cleanupDone;   // test thread only
 volatile LONG g_testRunning;
 volatile NetState g_net = NetState::Starting;
 volatile ArchiveState g_archive = ArchiveState::Waiting;
@@ -219,11 +227,29 @@ void runProbes(unsigned long archive)
                "https://raw.githubusercontent.com/MobCat/MobCats-original-xbox-game-list/main/background/4D53/4D530064.jpg");
 }
 
+void loadQueue()
+{
+    std::vector<unsigned char> saved;
+    bool sound = true;
+    if (Files::readAll(kQueuePath, saved)) {
+        const auto parsed = DownloadQueue::Queue::parse(std::string(saved.begin(), saved.end()));
+        sound = parsed && parsed->droppedLines == 0;
+        if (parsed) g_queue = parsed->queue;
+        // A damaged file must not cost the saved downloads: nothing is cleaned up this time.
+        if (!sound) Log::write("queue: %s is damaged; saved downloads are kept", kQueuePath);
+    }
+    if (!sound) return;
+    std::vector<Installer::Owner> keep;
+    for (const DownloadQueue::Entry& e : g_queue.entries()) keep.push_back(Installer::Owner{e.id, e.drive});
+    g_cleanupKeep = keep;
+}
+
 DWORD WINAPI testThread(void*)
 {
     if (!g_drivesReady) {
         Drives::scan();
-        Installer::cleanupLeftovers();
+        if (!g_cleanupDone && g_cleanupKeep) Installer::cleanupLeftovers(*g_cleanupKeep);
+        g_cleanupDone = true;
         InterlockedExchange(&g_drivesReady, 1);
     }
 
@@ -341,7 +367,7 @@ void startTest()
 // In Store and Installed the selected game shows its background behind (faded)
 // and its cover on the right; the art comes from store/Art on another thread.
 
-enum class View { Store, Installed, Network, Account };
+enum class View { Store, Installed, Queue, Network, Account };
 
 const float kRuleTop = 50;
 const float kLettersY = 56;
@@ -364,11 +390,22 @@ struct Layer {
     float alpha = 0;
 };
 
+struct QueueMenu {
+    DownloadQueue::EntryId id;
+    DownloadQueue::State state;
+    int item;
+};
+
+struct ActiveEntry {
+    DownloadQueue::EntryId id;
+    char drive;
+};
+
 struct Ui {
     View view = View::Store;
     View before = View::Store;   // where X returns to from Network
     int letter = 1;              // A
-    Cursor store, installed;
+    Cursor store, installed, queue;
     // Account (Start): menu, or keyboard for the email (1) or the password (2).
     View beforeAccount = View::Store;
     int accountStep = 0;
@@ -399,12 +436,11 @@ struct Ui {
     bool confirm = false;          // dialog "Install X to F:\Games"
     Catalog::Game confirmGame;
     char confirmDrive = 'E';
-    bool confirmCancel = false;    // "Cancel the download?"
 
-    // Unfinished download from an earlier session: asked at startup.
-    bool resumeChecked = false;
-    bool resumePrompt = false;
-    Installer::Pending resumeInfo;
+    // Queue: the options menu of one entry, as it was when the menu opened.
+    std::optional<QueueMenu> queueMenu;
+    // Entry the installer is working on.
+    std::optional<ActiveEntry> active;
 };
 
 // Cuts the text with "..." to fit `maxWidth`.
@@ -612,15 +648,30 @@ void moveCursor(Cursor& c, unsigned pressed, int count, int visible)
     if (c.scroll > count - visible) c.scroll = count - visible > 0 ? count - visible : 0;
 }
 
+// "Downloading 45%" while an install runs; false when none does.
+bool shortProgress(const Installer::Progress& p, char* out, int size)
+{
+    const int percent = p.total > 0 ? int(double(p.done) * 100 / double(p.total)) : 0;
+    if (p.phase == Installer::Phase::Downloading) _snprintf(out, size, tr(Msg::QueueDownloading), percent);
+    else if (p.phase == Installer::Phase::Installing) _snprintf(out, size, tr(Msg::QueueInstalling), percent);
+    else if (p.phase == Installer::Phase::Starting) _snprintf(out, size, "%s", tr(Msg::QueueStarting));
+    else return false;
+    out[size - 1] = 0;
+    return true;
+}
+
 void drawHeader(const Ui& ui)
 {
     const float w = Gfx::text(Gfx::kTitle, "Classic Xbox Store", kMargin, 14, kText);
-    const char* section = Installer::progress().phase != Installer::Phase::Idle ? tr(Msg::SectionInstalling)
-                           : ui.view == View::Store                         ? tr(Msg::SectionStore)
-                           : ui.view == View::Installed                     ? tr(Msg::SectionInstalled)
-                           : ui.view == View::Account                       ? tr(Msg::SectionAccount)
-                                                                            : tr(Msg::SectionNetwork);
-    Gfx::text(Gfx::kBody, section, kMargin + w + 14, 22, kGreen);
+    const char* section = ui.view == View::Store       ? tr(Msg::SectionStore)
+                          : ui.view == View::Installed ? tr(Msg::SectionInstalled)
+                          : ui.view == View::Queue     ? tr(Msg::SectionQueue)
+                          : ui.view == View::Account   ? tr(Msg::SectionAccount)
+                                                       : tr(Msg::SectionNetwork);
+    const float sw = Gfx::text(Gfx::kBody, section, kMargin + w + 14, 22, kGreen);
+    char status[64];
+    if (ui.view != View::Queue && shortProgress(Installer::progress(), status, sizeof(status)))
+        Gfx::text(Gfx::kSmall, status, kMargin + w + 14 + sw + 12, 24, kTextDim);
 
     // Network and archive.org on the right, like the temperature in PKGi.
     char line[160];
@@ -685,13 +736,17 @@ void drawFooter(const Ui& ui, const char* left)
         hint(x, y, "B", 0xFFD03A3A, tr(Msg::HintBack));
         return;
     } else {
-        // Installed: B and Y both lead back to the store; only B is shown, so the row fits.
+        // Y goes on to the next view; B leads back to the store and is not shown, so the row fits.
         if (ui.view == View::Store) x = hint(x, y, "A", 0xFF3FB53F, tr(Msg::HintInstall));
         if (ui.view == View::Installed) x = hint(x, y, "A", 0xFF3FB53F, tr(Msg::HintOpen));
-        if (ui.view == View::Store) x = hint(x, y, "Y", 0xFFE0B419, tr(Msg::HintInstalled));
+        if (ui.view == View::Queue && !g_queue.entries().empty())
+            x = hint(x, y, "A", 0xFF3FB53F, tr(Msg::HintOptions));
+        x = hint(x, y, "Y", 0xFFE0B419,
+                 ui.view == View::Store ? tr(Msg::HintInstalled)
+                 : ui.view == View::Installed ? tr(Msg::HintQueue)
+                                              : tr(Msg::HintStore));
         x = hint(x, y, "X", 0xFF2F6FD0, tr(Msg::HintNetwork));
         x = hint(x, y, "Start", 0xFF707070, tr(Msg::HintAccount));
-        if (ui.view == View::Installed) x = hint(x, y, "B", 0xFFD03A3A, tr(Msg::HintBack));
     }
     x = hint(x, y, "Back", 0xFF707070, tr(Msg::HintExit));
 
@@ -1081,127 +1136,249 @@ void drawConfirm(const Ui& ui)
     hint(hx, hy, "B", 0xFFD03A3A, tr(Msg::HintCancel));
 }
 
-void drawResumePrompt(const Ui& ui)
+const int kQueueRows = 7;
+const float kQueueRowHeight = 44;
+
+// Second line of a queue row.
+void entryStatus(const DownloadQueue::Entry& e, const Installer::Progress& p, char* out, int size,
+                 unsigned long* color)
 {
-    const float x = 100, y = 120, w = Gfx::kWidth - 200, h = 220;
-    panel(x, y, w, h);
-    float ty = y + 16;
-    Gfx::text(Gfx::kSmall, ui.resumeInfo.installing ? tr(Msg::UnfinishedInstall) : tr(Msg::UnfinishedDownload),
-              x + 20, ty, kGreen);
-    ty += 20;
-    ty = wrap(Gfx::kTitle, ui.resumeInfo.title, x + 20, ty, w - 40, 2, kText) + 6;
-    char saved[24], line[160];
-    formatSize(ui.resumeInfo.written, saved, sizeof(saved));
-    _snprintf(line, sizeof(line), tr(Msg::SavedSoFar), saved, ui.resumeInfo.folder);
-    wrap(Gfx::kSmall, line, x + 20, ty, w - 40, 2, kTextDim);
-    ty += 40;
-    Gfx::text(Gfx::kSmall,
-              ui.resumeInfo.installing ? tr(Msg::ResumeCopyOnly)
-                                       : tr(Msg::ResumeFromCheckpoint),
-              x + 20, ty, kTextFaint);
-    const float hy = y + h - 34;
-    float hx = hint(x + 20, hy, "A", 0xFF3FB53F, tr(Msg::HintContinue));
-    hint(hx, hy, "B", 0xFFD03A3A, tr(Msg::HintDiscard));
+    *color = kTextDim;
+    switch (e.state) {
+    case DownloadQueue::State::Waiting:
+        _snprintf(out, size, "%s", tr(Msg::QueueWaiting));
+        break;
+    case DownloadQueue::State::Pausing:
+        _snprintf(out, size, "%s", tr(Msg::QueuePausing));
+        break;
+    case DownloadQueue::State::Paused:
+        _snprintf(out, size, "%s", tr(Msg::Paused));
+        break;
+    case DownloadQueue::State::Failed:
+        _snprintf(out, size, "%s", e.failure.value_or("").c_str());
+        *color = kRed;
+        break;
+    case DownloadQueue::State::Active: {
+        *color = kText;
+        char head[64];
+        if (!shortProgress(p, head, sizeof(head))) _snprintf(head, sizeof(head), "%s", tr(Msg::QueueStarting));
+        if (p.phase == Installer::Phase::Downloading && p.speed > 0 && p.total > 0) {
+            const int seconds = int((p.total - p.done) / p.speed);
+            char eta[48];
+            if (seconds >= 3600) _snprintf(eta, sizeof(eta), tr(Msg::TimeLeftHours), seconds / 3600, seconds / 60 % 60);
+            else _snprintf(eta, sizeof(eta), tr(Msg::TimeLeftMinutes), seconds / 60 + 1);
+            _snprintf(out, size, "%s  -  %.1f MB/s%s", head, p.speed / (1024 * 1024), eta);
+        } else {
+            _snprintf(out, size, "%s", head);
+        }
+        break;
+    }
+    }
+    out[size - 1] = 0;
 }
 
-void drawInstall(Ui& ui, const Installer::Progress& p, DWORD now)
+void drawQueue(Ui& ui, const Installer::Progress& p, DWORD now)
 {
-    chooseArt(ui, p.art, now);
-    const float coverX = 56, coverY = 92, coverW = 180, coverH = 252;
-    Gfx::rect(coverX - 1, coverY - 1, coverW + 2, coverH + 2, 0x60FFFFFF, 0x60FFFFFF);
-    if (ui.cover.texture && ui.coverFor == p.art && p.art) {
-        Gfx::image(ui.cover, coverX, coverY, coverW, coverH);
-    } else {
-        Gfx::rect(coverX, coverY, coverW, coverH, 0xFF1C3A22, 0xFF0B160D);
-        wrap(Gfx::kLabel, p.title, coverX + 12, coverY + 14, coverW - 24, 6, 0xC0FFFFFF);
+    const std::vector<DownloadQueue::Entry>& entries = g_queue.entries();
+    const int count = static_cast<int>(entries.size());
+    if (count == 0) {
+        chooseArt(ui, nullptr, now);
+        wrap(Gfx::kBody, tr(Msg::QueueEmpty), kMargin + 8, kListTopInstalled + 8, kListRight - kMargin - 16, 3, kTextDim);
+        return;
     }
-
-    const float x = coverX + coverW + 28, w = Gfx::kWidth - kMargin - x;
-    float y = coverY;
-    y = wrap(Gfx::kTitle, p.title, x, y, w, 2, kText) + 10;
-
-    const bool working = p.phase == Installer::Phase::Starting || p.phase == Installer::Phase::Downloading ||
-                         p.phase == Installer::Phase::Installing;
-    unsigned long color = kText;
-    if (p.phase == Installer::Phase::Done) color = kGreen;
-    if (p.phase == Installer::Phase::Failed) color = kRed;
-    if (p.phase == Installer::Phase::Cancelled) color = kTextDim;
-    const char* step = p.phase == Installer::Phase::Downloading  ? tr(Msg::StepDownloading)
-                       : p.phase == Installer::Phase::Installing ? tr(Msg::StepInstalling)
-                                                                 : "";
-    if (step[0]) {
-        Gfx::text(Gfx::kSmall, step, x, y, kGreen);
-        y += 22;
-    }
-    y = wrap(Gfx::kBody, p.text, x, y, w, 4, color) + 10;
-
-    if (working) {
-        // Progress bar.
-        const float fraction = p.total > 0 ? float(double(p.done) / double(p.total)) : 0;
-        Gfx::roundRect(x, y, w, 10, 5, 0x30FFFFFF, 0x20FFFFFF);
-        if (p.total > 0) {
-            Gfx::roundRect(x, y, w * (fraction < 1 ? fraction : 1) < 10 ? 10 : w * (fraction < 1 ? fraction : 1), 10, 5,
-                           0xFF8BEB6B, 0xFF1E7E1E);
-        } else {
-            // No total yet: a block that moves back and forth.
-            const float t = (now % 1600) / 1600.0f, pos = t < 0.5f ? t * 2 : 2 - t * 2;
-            Gfx::roundRect(x + (w - 60) * pos, y, 60, 10, 5, 0xFF8BEB6B, 0xFF1E7E1E);
-        }
-        y += 22;
-
-        char done[24], total[24], line[160];
-        formatSize(p.done, done, sizeof(done));
-        if (p.total > 0) {
-            formatSize(p.total, total, sizeof(total));
-            _snprintf(line, sizeof(line), tr(Msg::ProgressOf), done, total, int(fraction * 100));
-        } else {
-            _snprintf(line, sizeof(line), "%s", done);
-        }
-        Gfx::text(Gfx::kBody, line, x, y, kText);
-        y += 24;
-        if (p.phase == Installer::Phase::Downloading && p.speed > 0) {
-            char speed[48] = "";
-            _snprintf(speed, sizeof(speed), "%.1f MB/s", p.speed / (1024 * 1024));
-            if (p.total > 0) {
-                const int seconds = int((p.total - p.done) / p.speed);
-                char eta[48];
-                if (seconds >= 3600) _snprintf(eta, sizeof(eta), tr(Msg::TimeLeftHours), seconds / 3600, seconds / 60 % 60);
-                else _snprintf(eta, sizeof(eta), tr(Msg::TimeLeftMinutes), seconds / 60 + 1);
-                strcat(speed, eta);
-            }
-            Gfx::text(Gfx::kBody, speed, x, y, kTextDim);
-            y += 24;
-            if (p.detail[0]) {
-                Gfx::text(Gfx::kSmall, p.detail, x, y, kTextFaint);
-                y += 20;
-            }
-            if (p.route[0]) {
-                char route[96];
-                _snprintf(route, sizeof(route), tr(Msg::RouteLine), p.route);
-                Gfx::text(Gfx::kSmall, route, x, y, kTextFaint);
-                y += 20;
-            }
+    if (ui.queue.selected >= count) ui.queue.selected = count - 1;
+    moveCursor(ui.queue, 0, count, kQueueRows);   // keeps the selection visible after removals
+    for (int i = 0; i < kQueueRows && ui.queue.scroll + i < count; ++i) {
+        const int index = ui.queue.scroll + i;
+        const DownloadQueue::Entry& e = entries[index];
+        const float y = kListTopInstalled + i * kQueueRowHeight;
+        const bool selected = index == ui.queue.selected;
+        if (selected) Gfx::rect(kMargin, y, kListRight - kMargin, kQueueRowHeight - 2, kSelected, kSelected);
+        char name[96], line[160], fitted[160];
+        fit(Gfx::kBody, e.game.title.c_str(), kListRight - kMargin - 50, name, sizeof(name));
+        Gfx::text(Gfx::kBody, name, kMargin + 8, y + 3, selected ? 0xFFFFFFFF : kTextList);
+        char drive[4] = {e.drive, ':', 0, 0};
+        Gfx::textRight(Gfx::kSmall, drive, kListRight - 8, y + 5, kTextDim);
+        unsigned long color;
+        entryStatus(e, p, line, sizeof(line), &color);
+        fit(Gfx::kSmall, line, kListRight - kMargin - 16, fitted, sizeof(fitted));
+        Gfx::text(Gfx::kSmall, fitted, kMargin + 8, y + 24, color);
+        if (e.state == DownloadQueue::State::Active && p.total > 0) {
+            const float barX = kMargin + 8, barW = kListRight - kMargin - 16, barY = y + kQueueRowHeight - 6;
+            const float fraction = float(double(p.done) / double(p.total));
+            Gfx::rect(barX, barY, barW, 2, 0x30FFFFFF, 0x30FFFFFF);
+            Gfx::rect(barX, barY, barW * (fraction < 1 ? fraction : 1), 2, kGreen, kGreen);
         }
     }
-    if (p.folder[0]) Gfx::text(Gfx::kSmall, p.folder, x, coverY + coverH - 18, kTextFaint);
+    if (count > kQueueRows) {
+        const float trackH = kQueueRows * kQueueRowHeight;
+        const float thumbH = trackH * kQueueRows / count;
+        const float thumbY = kListTopInstalled + (trackH - thumbH) * ui.queue.scroll / (count - kQueueRows);
+        Gfx::rect(kListRight + 4, thumbY, 2, thumbH, kTextDim, kTextDim);
+    }
 
-    // Last log lines: if something stalls, it shows here.
-    char lines[3][128];
-    const int n = Log::recent(lines, 3);
-    for (int i = 0; i < n; ++i) {
+    // Where the time goes in the running download: shown for any selection.
+    float y = kListTopInstalled + kQueueRows * kQueueRowHeight + 4;
+    char route[96] = "";
+    if (p.route[0]) _snprintf(route, sizeof(route), tr(Msg::RouteLine), p.route);
+    route[sizeof(route) - 1] = 0;
+    const char* lines[2] = {p.detail, route};
+    for (const char* text : lines) {
+        if (p.phase != Installer::Phase::Downloading || !text[0]) continue;
         char fitted[140];
-        fit(Gfx::kSmall, lines[i], Gfx::kWidth - kMargin * 2, fitted, sizeof(fitted));
-        Gfx::text(Gfx::kSmall, fitted, kMargin, coverY + coverH + 8 + i * 17, kTextFaint);
+        fit(Gfx::kSmall, text, kListRight - kMargin, fitted, sizeof(fitted));
+        Gfx::text(Gfx::kSmall, fitted, kMargin + 8, y, kTextFaint);
+        y += 16;
     }
 
-    if (ui.confirmCancel) {
-        const float px = 150, py = 180, pw = Gfx::kWidth - 300, ph = 110;
-        panel(px, py, pw, ph);
-        Gfx::textCenter(Gfx::kLabel, tr(Msg::CancelDownloadQuestion), Gfx::kWidth / 2.0f, py + 20, kText);
-        Gfx::textCenter(Gfx::kSmall, tr(Msg::CancelDownloadDeletes), Gfx::kWidth / 2.0f, py + 46, kTextDim);
-        const float hy = py + ph - 32;
-        float hx = hint(px + 60, hy, "A", 0xFF3FB53F, tr(Msg::HintYesCancel));
-        hint(hx, hy, "B", 0xFFD03A3A, tr(Msg::No));
+    DownloadQueue::Entry e = entries[ui.queue.selected];
+    const std::string base = e.game.file.size() > 4 ? e.game.file.substr(0, e.game.file.size() - 4) : e.game.file;
+    const ArtIndex::Entry* art = ArtIndex::find(base.c_str());
+    chooseArt(ui, art, now);
+    char size[24];
+    formatSize(e.game.size, size, sizeof(size));
+    drawDetails(ui, kListTopInstalled, e.game.title.c_str(), e.game.region.c_str(), size, art);
+}
+
+// Actions the options menu offers for an entry, in order.
+enum class QueueAction { Pause, Resume, DownloadNow, Remove };
+
+int queueActions(const DownloadQueue::Entry& e, QueueAction* out)
+{
+    int n = 0;
+    switch (e.state) {
+    case DownloadQueue::State::Active:
+        out[n++] = QueueAction::Pause;
+        break;
+    case DownloadQueue::State::Waiting:
+        out[n++] = QueueAction::Pause;
+        out[n++] = QueueAction::DownloadNow;
+        break;
+    case DownloadQueue::State::Paused:
+    case DownloadQueue::State::Failed:
+        out[n++] = QueueAction::Resume;
+        out[n++] = QueueAction::DownloadNow;
+        break;
+    case DownloadQueue::State::Pausing:
+        break;
+    }
+    out[n++] = QueueAction::Remove;
+    return n;
+}
+
+const char* actionName(const DownloadQueue::Entry& e, QueueAction action)
+{
+    switch (action) {
+    case QueueAction::Pause: return tr(Msg::QueueActionPause);
+    case QueueAction::Resume:
+        return e.state == DownloadQueue::State::Failed ? tr(Msg::QueueActionRetry) : tr(Msg::QueueActionResume);
+    case QueueAction::DownloadNow: return tr(Msg::QueueActionDownloadNow);
+    case QueueAction::Remove: return tr(Msg::QueueActionRemove);
+    }
+    return "";
+}
+
+void drawQueueMenu(const QueueMenu& menu)
+{
+    const DownloadQueue::Entry* entry = g_queue.find(menu.id);
+    if (!entry) return;
+    const DownloadQueue::Entry& e = *entry;
+    QueueAction actions[4];
+    const int n = queueActions(e, actions);
+    const float w = 300, h = 70 + n * 26, x = (Gfx::kWidth - w) / 2, y = 140;
+    panel(x, y, w, h);
+    char title[96];
+    fit(Gfx::kLabel, e.game.title.c_str(), w - 40, title, sizeof(title));
+    Gfx::text(Gfx::kLabel, title, x + 20, y + 14, kText);
+    for (int i = 0; i < n; ++i) {
+        const float ry = y + 44 + i * 26;
+        if (i == menu.item) Gfx::rect(x + 12, ry - 2, w - 24, 24, kSelected, kSelected);
+        Gfx::text(Gfx::kBody, actionName(e, actions[i]), x + 24, ry, actions[i] == QueueAction::Remove ? kRed : kText);
+    }
+}
+
+void saveQueue()
+{
+    const std::string text = g_queue.format();
+    if (!Files::writeAll(kQueuePath, text.data(), text.size())) Log::write("queue: cannot save %s", kQueuePath);
+}
+
+void applyQueueAction(Ui& ui, const DownloadQueue::Entry& e, QueueAction action)
+{
+    switch (action) {
+    case QueueAction::Pause:
+        if (g_queue.pause(e.id) == DownloadQueue::Effect::PauseActive) Installer::pause();
+        break;
+    case QueueAction::Resume:
+        g_queue.resume(e.id);
+        break;
+    case QueueAction::DownloadNow:
+        g_queue.downloadNow(e.id);
+        for (size_t i = 0; i < g_queue.entries().size(); ++i)
+            if (g_queue.entries()[i].id == e.id) ui.queue.selected = static_cast<int>(i);
+        break;
+    case QueueAction::Remove:
+        switch (g_queue.remove(e.id)) {
+        case DownloadQueue::Effect::CancelActive: Installer::cancel(); break;
+        case DownloadQueue::Effect::DeleteData: Installer::discard(e.id, e.drive); break;
+        default: break;
+        }
+        break;
+    }
+    Log::write("queue: %s %s", actionName(e, action), e.game.file.c_str());
+    saveQueue();
+}
+
+// Hands finished installs back to the queue and starts the next entry.
+void runQueue(Ui& ui, DWORD now)
+{
+    if (!g_drivesReady) return;
+    const Installer::Phase phase = Installer::progress().phase;
+    const bool stopped = phase == Installer::Phase::Done || phase == Installer::Phase::Paused ||
+                         phase == Installer::Phase::Failed || phase == Installer::Phase::Cancelled;
+    const std::optional<Installer::Progress> result = stopped && ui.active ? Installer::dismiss() : std::nullopt;
+    if (result) {
+        const Installer::Progress& p = *result;
+        const ActiveEntry a = *ui.active;
+        ui.active.reset();
+        DownloadQueue::Effect effect = DownloadQueue::Effect::None;
+        switch (p.phase) {
+        case Installer::Phase::Done:
+            effect = g_queue.finish(a.id, DownloadQueue::Outcome::Done);
+            rescanDrives();
+            _snprintf(ui.toast, sizeof(ui.toast), "%s", p.text);
+            ui.toastUntil = now + 5000;
+            break;
+        case Installer::Phase::Paused:
+            effect = g_queue.finish(a.id, DownloadQueue::Outcome::Paused);
+            break;
+        case Installer::Phase::Failed:
+            effect = g_queue.fail(a.id, p.text);
+            _snprintf(ui.toast, sizeof(ui.toast), tr(Msg::QueueFailedToast), p.title);
+            ui.toast[sizeof(ui.toast) - 1] = 0;
+            ui.toastUntil = now + 5000;
+            break;
+        default:
+            effect = g_queue.finish(a.id, DownloadQueue::Outcome::Cancelled);
+            break;
+        }
+        if (effect == DownloadQueue::Effect::DeleteData) Installer::discard(a.id, a.drive);   // removed while stopping
+        saveQueue();
+    }
+    // Without a session every entry would fail at once: they wait for sign-in.
+    if (ui.active || Installer::progress().phase != Installer::Phase::Idle || (!Session::loggedIn() && !STORE_AUTOTEST))
+        return;
+    const std::optional<DownloadQueue::EntryId> next = g_queue.startNext();
+    if (!next) return;
+    DownloadQueue::Entry e = *g_queue.find(*next);
+    const std::string base = e.game.file.size() > 4 ? e.game.file.substr(0, e.game.file.size() - 4) : e.game.file;
+    e.game.art = ArtIndex::find(base.c_str());
+    Session::reload();
+    if (Installer::start(e.id, e.game, e.drive)) {
+        ui.active = ActiveEntry{e.id, e.drive};
+    } else {
+        g_queue.fail(e.id, tr(Msg::QueueStartFailed));
+        saveQueue();
     }
 }
 
@@ -1210,19 +1387,6 @@ void draw(Ui& ui, DWORD now)
     Gfx::beginFrame(0xFF000000);
     drawBackground(ui);
     drawHeader(ui);
-    const Installer::Progress progress = Installer::progress();
-    if (progress.phase != Installer::Phase::Idle) {
-        drawInstall(ui, progress, now);
-        rule(kRuleBottom);
-        if (Log::crashText()[0]) Gfx::textRight(Gfx::kSmall, Log::crashText(), Gfx::kWidth - kMargin, 416, kRed);
-        const bool working = progress.phase == Installer::Phase::Starting ||
-                             progress.phase == Installer::Phase::Downloading ||
-                             progress.phase == Installer::Phase::Installing;
-        if (working) hint(kMargin, 414, "B", 0xFFD03A3A, tr(Msg::HintCancel));
-        else hint(kMargin, 414, "A", 0xFF3FB53F, tr(Msg::HintBackToStore));
-        Gfx::endFrame();
-        return;
-    }
     char left[96];
     if (ui.view == View::Store) {
         drawStore(ui, now);
@@ -1238,6 +1402,9 @@ void draw(Ui& ui, DWORD now)
         for (int i = 0; i < count; ++i) apps += games[i].app ? 1 : 0;
         _snprintf(left, sizeof(left), tr(Msg::GameAndAppCount), count - apps, apps);
         if (ui.launchError[0]) _snprintf(left, sizeof(left), "%s", ui.launchError);
+    } else if (ui.view == View::Queue) {
+        drawQueue(ui, Installer::progress(), now);
+        _snprintf(left, sizeof(left), tr(Msg::QueueCount), static_cast<int>(g_queue.entries().size()));
     } else if (ui.view == View::Account) {
         chooseArt(ui, nullptr, now);
         _snprintf(left, sizeof(left), tr(Msg::SectionAccount));
@@ -1259,7 +1426,7 @@ void draw(Ui& ui, DWORD now)
         Gfx::textCenter(Gfx::kBody, ui.toast, Gfx::kWidth / 2.0f, y + (32 - Gfx::lineHeight(Gfx::kBody)) / 2, kText);
     }
     if (ui.confirm) drawConfirm(ui);
-    if (ui.resumePrompt) drawResumePrompt(ui);
+    if (ui.queueMenu) drawQueueMenu(*ui.queueMenu);
     Gfx::endFrame();
 }
 
@@ -1272,6 +1439,7 @@ void __cdecl main()
     initInput();
     Drives::mount();
     Settings::load();
+    loadQueue();
     startTest();
 
     Ui ui;
@@ -1307,40 +1475,25 @@ void __cdecl main()
                 Route::startSearch();
             }
         }
-        // At startup (with the drives read): is there an unfinished download?
-        if (!ui.resumeChecked && g_drivesReady && progress.phase == Installer::Phase::Idle) {
-            ui.resumeChecked = true;
-            ui.resumePrompt = Installer::pending(ui.resumeInfo);
-            if (ui.resumePrompt) chooseArt(ui, ui.resumeInfo.art, now);
-        }
-        if (progress.phase != Installer::Phase::Idle) {
-            // Install screen: only cancel or go back.
-            const bool working = progress.phase == Installer::Phase::Starting ||
-                                 progress.phase == Installer::Phase::Downloading ||
-                                 progress.phase == Installer::Phase::Installing;
-            if (working) {
-                if (ui.confirmCancel) {
-                    if (pressed & kA) Installer::cancel();
-                    if (pressed & (kA | kB)) ui.confirmCancel = false;
-                } else if (pressed & kB) {
-                    ui.confirmCancel = true;
-                }
+        runQueue(ui, now);
+        if (ui.queueMenu) {
+            // The entry may have finished or changed meanwhile: its actions would differ.
+            const DownloadQueue::Entry* entry = g_queue.find(ui.queueMenu->id);
+            if (!entry || entry->state != ui.queueMenu->state) {
+                ui.queueMenu.reset();
             } else {
-                ui.confirmCancel = false;
-                if (pressed & (kA | kB)) {
-                    if (progress.phase == Installer::Phase::Done) rescanDrives();
-                    Installer::dismiss();
+                const DownloadQueue::Entry e = *entry;
+                QueueAction actions[4];
+                const int n = queueActions(e, actions);
+                int& item = ui.queueMenu->item;
+                if (pressed & kUp) item = (item + n - 1) % n;
+                if (pressed & kDown) item = (item + 1) % n;
+                if (pressed & kA) {
+                    applyQueueAction(ui, e, actions[item]);
+                    ui.queueMenu.reset();
+                } else if (pressed & kB) {
+                    ui.queueMenu.reset();
                 }
-            }
-            pressed = 0;
-        } else if (ui.resumePrompt) {
-            if (pressed & kA) {
-                Session::reload();
-                Installer::resume();
-                ui.resumePrompt = false;
-            } else if (pressed & kB) {
-                Installer::discardPending();
-                ui.resumePrompt = false;
             }
             pressed = 0;
         } else if (ui.view == View::Account) {
@@ -1390,7 +1543,12 @@ void __cdecl main()
             if (pressed & kRight) ui.confirmDrive = cycleDrive(ui.confirmDrive, 1);
             if (pressed & kA) {
                 Session::reload();   // in case ia_session.json was just copied
-                Installer::start(ui.confirmGame, ui.confirmDrive);
+                const bool added = g_queue.add(ui.confirmGame, ui.confirmDrive).has_value();
+                if (added) saveQueue();
+                _snprintf(ui.toast, sizeof(ui.toast), added ? tr(Msg::AddedToQueue) : tr(Msg::AlreadyQueued),
+                          ui.confirmGame.title.c_str());
+                ui.toast[sizeof(ui.toast) - 1] = 0;
+                ui.toastUntil = now + 3000;
                 ui.confirm = false;
             }
             if (pressed & kB) ui.confirm = false;
@@ -1442,6 +1600,12 @@ void __cdecl main()
                 Drives::mount();
                 _snprintf(ui.launchError, sizeof(ui.launchError), tr(Msg::CannotOpen), g.name);
             }
+        } else if (ui.view == View::Queue) {
+            moveCursor(ui.queue, pressed, static_cast<int>(g_queue.entries().size()), kQueueRows);
+            if ((pressed & kA) && ui.queue.selected < static_cast<int>(g_queue.entries().size())) {
+                const DownloadQueue::Entry& e = g_queue.entries()[ui.queue.selected];
+                ui.queueMenu = QueueMenu{e.id, e.state, 0};
+            }
         } else if (ui.view == View::Network && ui.proxyPanel) {
             // Proxies: everything about the proxy in one place (search, turn on, turn off).
             if ((pressed & kA) && Route::state() != Route::State::Searching) Route::startSearch();
@@ -1467,7 +1631,8 @@ void __cdecl main()
 
         if (pressed & kY) {
             if (ui.view == View::Store) ui.view = View::Installed;
-            else if (ui.view == View::Installed) ui.view = View::Store;
+            else if (ui.view == View::Installed) ui.view = View::Queue;
+            else if (ui.view == View::Queue) ui.view = View::Store;
         }
         if ((pressed & kStart) && ui.view != View::Account) {
             ui.beforeAccount = ui.view;
@@ -1485,7 +1650,7 @@ void __cdecl main()
         // (dialogs, the keyboard and the account screen clear `pressed`).
         if (pressed & kB) {
             if (ui.view == View::Network) ui.view = ui.before;
-            else if (ui.view == View::Installed) ui.view = View::Store;
+            else if (ui.view == View::Installed || ui.view == View::Queue) ui.view = View::Store;
         }
         if (pressed & kBack) XLaunchNewImage(NULL, NULL);
 
@@ -1493,12 +1658,7 @@ void __cdecl main()
         // Test in xemu without a controller: installs a ZIP served from the PC (a
         // server with Range support at 10.0.2.2:8000), independent of archive.org and the session.
         static bool autotestStarted = false;
-        if (!autotestStarted && ui.resumeChecked && ui.resumePrompt) {
-            // One was left unfinished (the previous run was cut off): resume it.
-            autotestStarted = true;
-            ui.resumePrompt = false;
-            Installer::resume();
-        } else if (!autotestStarted && ui.resumeChecked && ui.view == View::Store && g_drivesReady) {
+        if (!autotestStarted && ui.view == View::Store && g_drivesReady) {
             autotestStarted = true;
             Catalog::Game game;
             game.file = "Halo - Combat Evolved (Europe).zip";
@@ -1506,8 +1666,7 @@ void __cdecl main()
             game.region = "Europe";
             game.collection = "autotest";
             game.size = 6890733475LL;
-            game.art = ArtIndex::find("Halo - Combat Evolved (Europe)");
-            Installer::start(game, 'E');
+            if (g_queue.add(game, 'E')) saveQueue();   // an unfinished one continues from the saved queue
         }
 #endif
         WebLogin::setAccepting(ui.view == View::Account && ui.accountStep == 0);
