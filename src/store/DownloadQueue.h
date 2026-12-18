@@ -41,6 +41,10 @@ enum class Effect {
 
 enum class Outcome { Done, Cancelled, Paused };
 
+// What the user can do to an entry, offered in this order by actions().
+enum class Action { Pause, Resume, DownloadNow, Remove };
+std::vector<Action> actions(State state);
+
 struct Parsed;
 
 // Work left: the running entry and those waiting, which run one after another.

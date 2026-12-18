@@ -88,6 +88,18 @@ Entry* Queue::lookup(EntryId id)
     return it == m_entries.end() ? nullptr : &*it;
 }
 
+std::vector<Action> actions(State state)
+{
+    switch (state) {
+    case State::Active: return {Action::Pause, Action::Remove};
+    case State::Waiting: return {Action::Pause, Action::DownloadNow, Action::Remove};
+    case State::Paused:
+    case State::Failed: return {Action::Resume, Action::DownloadNow, Action::Remove};
+    case State::Pausing: break;
+    }
+    return {Action::Remove};
+}
+
 Pending Queue::pending() const
 {
     Pending p{0, 0};

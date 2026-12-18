@@ -1306,40 +1306,14 @@ void drawQueue(Ui& ui, const Installer::Progress& p, DWORD now)
     drawDetails(ui, kListTopInstalled, e.game.title.c_str(), e.game.region.c_str(), size, art);
 }
 
-// Actions the options menu offers for an entry, in order.
-enum class QueueAction { Pause, Resume, DownloadNow, Remove };
-
-int queueActions(const DownloadQueue::Entry& e, QueueAction* out)
-{
-    int n = 0;
-    switch (e.state) {
-    case DownloadQueue::State::Active:
-        out[n++] = QueueAction::Pause;
-        break;
-    case DownloadQueue::State::Waiting:
-        out[n++] = QueueAction::Pause;
-        out[n++] = QueueAction::DownloadNow;
-        break;
-    case DownloadQueue::State::Paused:
-    case DownloadQueue::State::Failed:
-        out[n++] = QueueAction::Resume;
-        out[n++] = QueueAction::DownloadNow;
-        break;
-    case DownloadQueue::State::Pausing:
-        break;
-    }
-    out[n++] = QueueAction::Remove;
-    return n;
-}
-
-const char* actionName(const DownloadQueue::Entry& e, QueueAction action)
+const char* actionName(const DownloadQueue::Entry& e, DownloadQueue::Action action)
 {
     switch (action) {
-    case QueueAction::Pause: return tr(Msg::QueueActionPause);
-    case QueueAction::Resume:
+    case DownloadQueue::Action::Pause: return tr(Msg::QueueActionPause);
+    case DownloadQueue::Action::Resume:
         return e.state == DownloadQueue::State::Failed ? tr(Msg::QueueActionRetry) : tr(Msg::QueueActionResume);
-    case QueueAction::DownloadNow: return tr(Msg::QueueActionDownloadNow);
-    case QueueAction::Remove: return tr(Msg::QueueActionRemove);
+    case DownloadQueue::Action::DownloadNow: return tr(Msg::QueueActionDownloadNow);
+    case DownloadQueue::Action::Remove: return tr(Msg::QueueActionRemove);
     }
     return "";
 }
@@ -1349,8 +1323,8 @@ void drawQueueMenu(const QueueMenu& menu)
     const DownloadQueue::Entry* entry = g_queue.find(menu.id);
     if (!entry) return;
     const DownloadQueue::Entry& e = *entry;
-    QueueAction actions[4];
-    const int n = queueActions(e, actions);
+    const std::vector<DownloadQueue::Action> actions = DownloadQueue::actions(e.state);
+    const int n = static_cast<int>(actions.size());
     const float w = 300, h = 70 + n * 26, x = (Gfx::kWidth - w) / 2, y = 140;
     panel(x, y, w, h);
     char title[96];
@@ -1359,7 +1333,7 @@ void drawQueueMenu(const QueueMenu& menu)
     for (int i = 0; i < n; ++i) {
         const float ry = y + 44 + i * 26;
         if (i == menu.item) Gfx::rect(x + 12, ry - 2, w - 24, 24, kSelected, kSelected);
-        Gfx::text(Gfx::kBody, actionName(e, actions[i]), x + 24, ry, actions[i] == QueueAction::Remove ? kRed : kText);
+        Gfx::text(Gfx::kBody, actionName(e, actions[i]), x + 24, ry, actions[i] == DownloadQueue::Action::Remove ? kRed : kText);
     }
 }
 
@@ -1426,21 +1400,21 @@ void exitStore(Ui& ui)
     XLaunchNewImage(NULL, NULL);
 }
 
-void applyQueueAction(Ui& ui, const DownloadQueue::Entry& e, QueueAction action)
+void applyQueueAction(Ui& ui, const DownloadQueue::Entry& e, DownloadQueue::Action action)
 {
     switch (action) {
-    case QueueAction::Pause:
+    case DownloadQueue::Action::Pause:
         if (g_queue.pause(e.id) == DownloadQueue::Effect::PauseActive) Installer::pause();
         break;
-    case QueueAction::Resume:
+    case DownloadQueue::Action::Resume:
         g_queue.resume(e.id);
         break;
-    case QueueAction::DownloadNow:
+    case DownloadQueue::Action::DownloadNow:
         g_queue.downloadNow(e.id);
         for (size_t i = 0; i < g_queue.entries().size(); ++i)
             if (g_queue.entries()[i].id == e.id) ui.queue.selected = static_cast<int>(i);
         break;
-    case QueueAction::Remove:
+    case DownloadQueue::Action::Remove:
         switch (g_queue.remove(e.id)) {
         case DownloadQueue::Effect::CancelActive: Installer::cancel(); break;
         case DownloadQueue::Effect::DeleteData: Installer::discard(e.id, e.drive); break;
@@ -1580,8 +1554,8 @@ void __cdecl main()
                 ui.queueMenu.reset();
             } else {
                 const DownloadQueue::Entry e = *entry;
-                QueueAction actions[4];
-                const int n = queueActions(e, actions);
+                const std::vector<DownloadQueue::Action> actions = DownloadQueue::actions(e.state);
+                const int n = static_cast<int>(actions.size());
                 int& item = ui.queueMenu->item;
                 if (pressed & kUp) item = (item + n - 1) % n;
                 if (pressed & kDown) item = (item + 1) % n;

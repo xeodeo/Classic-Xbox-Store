@@ -342,8 +342,23 @@ static void counts_the_work_left()
     CHECK(q.pending().games == 1);
 }
 
+static void offers_the_actions_of_each_state()
+{
+    using DownloadQueue::Action;
+    using DownloadQueue::State;
+    CHECK(DownloadQueue::actions(State::Active) == (std::vector<Action>{Action::Pause, Action::Remove}));
+    CHECK(DownloadQueue::actions(State::Waiting) ==
+          (std::vector<Action>{Action::Pause, Action::DownloadNow, Action::Remove}));
+    CHECK(DownloadQueue::actions(State::Paused) ==
+          (std::vector<Action>{Action::Resume, Action::DownloadNow, Action::Remove}));
+    CHECK(DownloadQueue::actions(State::Failed) ==
+          (std::vector<Action>{Action::Resume, Action::DownloadNow, Action::Remove}));
+    CHECK(DownloadQueue::actions(State::Pausing) == (std::vector<Action>{Action::Remove}));
+}
+
 int main()
 {
+    offers_the_actions_of_each_state();
     adds_entries_in_order_and_rejects_duplicates();
     counts_the_work_left();
     starts_the_first_waiting_entry_one_at_a_time();
