@@ -28,3 +28,4 @@ assets/icon/*.h
 
 # Host tests
 tests/out/
+__pycache__/
