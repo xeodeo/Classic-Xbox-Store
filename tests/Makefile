@@ -3,11 +3,12 @@ CXX ?= g++
 PYTHON ?= python3
 CXXFLAGS = -std=c++17 -Wall -Wextra -Werror -g -fsanitize=address,undefined -I../src -Iout/gen
 
-run: out/test_webform out/test_lang out/test_settings_file out/test_segment_schedule
+run: out/test_webform out/test_lang out/test_settings_file out/test_segment_schedule out/test_download_queue
 	out/test_webform
 	out/test_lang
 	out/test_settings_file
 	out/test_segment_schedule
+	out/test_download_queue
 	$(PYTHON) -I test_make_lang.py
 
 out/test_webform: test_webform.cpp ../src/net/WebForm.cpp ../src/net/WebForm.h
@@ -28,6 +29,10 @@ out/test_settings_file: test_settings_file.cpp ../src/store/SettingsFile.cpp ../
 out/test_segment_schedule: test_segment_schedule.cpp ../src/store/SegmentSchedule.cpp ../src/store/SegmentSchedule.h
 	mkdir -p out
 	$(CXX) $(CXXFLAGS) -o $@ test_segment_schedule.cpp ../src/store/SegmentSchedule.cpp
+
+out/test_download_queue: test_download_queue.cpp ../src/store/DownloadQueue.cpp ../src/store/DownloadQueue.h
+	mkdir -p out
+	$(CXX) $(CXXFLAGS) -o $@ test_download_queue.cpp ../src/store/DownloadQueue.cpp
 
 clean:
 	rm -rf out
