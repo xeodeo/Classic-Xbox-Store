@@ -200,9 +200,6 @@ bool parseUrl(const char* url, Url* out)
     return true;
 }
 
-char s_proxyHost[64];
-int s_proxyPort;
-
 // "ip:port" -> host and port. False if invalid.
 bool splitHostPort(const char* hostPort, char* host, int hostSize, int* port)
 {
@@ -506,19 +503,6 @@ bool memorySink(const unsigned char* data, int length, void* user)
 
 namespace Http
 {
-void setProxy(const char* hostPort)
-{
-    splitHostPort(hostPort, s_proxyHost, sizeof(s_proxyHost), &s_proxyPort);
-}
-
-const char* proxy()
-{
-    static char text[80];
-    if (!s_proxyHost[0]) return "";
-    _snprintf(text, sizeof(text), "%s:%d", s_proxyHost, s_proxyPort);
-    return text;
-}
-
 bool get(const char* url, const char* extraHeaders, Sink sink, void* user, Response* response, char* error,
          int errorSize)
 {
@@ -669,15 +653,6 @@ bool postToMemory(const char* url, const char* extraHeaders, const void* body, i
     *data = m.data;
     *length = m.length;
     return true;
-}
-
-RangeClient::RangeClient()
-{
-    // Defaults to the proxy forced through Http::setProxy, if any.
-    if (s_proxyHost[0]) {
-        _snprintf(m_proxyHost, sizeof(m_proxyHost), "%s", s_proxyHost);
-        m_proxyPort = s_proxyPort;
-    }
 }
 
 void RangeClient::setProxy(const char* hostPort)

@@ -22,12 +22,6 @@ typedef bool (*Sink)(const unsigned char* data, int length, void* user);
 bool get(const char* url, const char* extraHeaders, Sink sink, void* user, Response* response, char* error,
          int errorSize);
 
-// HTTP proxy (CONNECT) forced for downloads, "ip:port"; "" lets store/Route
-// choose. Encryption stays end to end: the proxy only sees which server is
-// contacted.
-void setProxy(const char* hostPort);
-const char* proxy();
-
 // Reused (keep-alive) connection for range requests on one file. No redirects:
 // pass the final URL. Several at once share a download: the Xbox TCP stack
 // does not scale its window (64 KB in flight at most), so at ~0.2 s round trip
@@ -35,7 +29,6 @@ const char* proxy();
 class RangeClient
 {
 public:
-    RangeClient();
     ~RangeClient();
     // Fetches [start, start + length) into `out`. False on failure (the
     // connection is closed and the next call reconnects).
