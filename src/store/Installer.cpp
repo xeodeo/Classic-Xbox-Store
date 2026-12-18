@@ -4,6 +4,7 @@
 
 #include "XboxXtl.h"
 #include "net/Http.h"
+#include "store/SegmentSchedule.h"
 #include "store/Session.h"
 #include "store/Settings.h"
 #include "system/Files.h"
@@ -814,9 +815,7 @@ struct Fetcher
     long long base = 0;       // start of the compressed data
     long long end = 0;        // end of the ZIP
     Lock lock;
-    long long next = 0;       // next segment to hand out
-    long long consumed = 0;   // first segment not yet inflated
-    int ahead = 16;           // segments allowed ahead (by free memory)
+    SegmentSchedule* schedule = nullptr;
     unsigned char* data[kMaxAhead] = {};
     int length[kMaxAhead] = {};
     volatile LONG ready[kMaxAhead] = {};
@@ -848,26 +847,34 @@ DWORD WINAPI fetchWorker(void* param)
         client.setProxy(f.proxies[proxy].c_str());
     }
     while (!f.stop && !s_cancel) {
-        long long segment = -1;
+        std::optional<SegmentSchedule::Work> next;
         {
             Guard guard(f.lock);
-            if (f.base + f.next * kSegment < f.end && f.next - f.consumed < f.ahead) segment = f.next++;
-            else if (f.base + f.next * kSegment >= f.end) break;   // everything is handed out
+            if (f.schedule->finished()) break;
+            next = f.schedule->next(SegmentSchedule::Tick{GetTickCount()});
         }
-        if (segment < 0) {
+        if (!next) {
             Sleep(20);   // far ahead: wait for the inflater
             continue;
         }
+        const long long segment = next->segment.index;
+        if (next->repeat) Log::write("install: segment %I64d is overdue; connection %d fetches it again", segment, index);
         const long long start = f.base + segment * kSegment;
         const int length = static_cast<int>(f.end - start < kSegment ? f.end - start : kSegment);
         unsigned char* buffer = static_cast<unsigned char*>(malloc(length));
-        bool ok = buffer != nullptr;
         char error[160];
         _snprintf(error, sizeof(error), "%s", tr(Msg::OutOfMemory));
+        const SegmentSchedule::Segment wantedSegment{segment};
+        const auto stillWanted = [&f, wantedSegment]() {
+            Guard guard(f.lock);
+            return f.schedule->wanted(wantedSegment);
+        };
+        bool fetched = false;
         // Proxy failures do not use up the 10 attempts: with several dead proxies
         // the connection must get to go direct before giving up.
-        for (int attempt = 0; ok && !f.stop && !s_cancel;) {
-            if (client.fetch(f.url.c_str(), f.headers.c_str(), start, length, buffer, error, sizeof(error))) break;
+        for (int attempt = 0; buffer && !f.stop && !s_cancel && stillWanted();) {
+            fetched = client.fetch(f.url.c_str(), f.headers.c_str(), start, length, buffer, error, sizeof(error));
+            if (fetched) break;
             if (proxy >= 0) {
                 // The proxy failed: this connection continues direct (no other proxy is tried).
                 Log::write("install: segment %I64d through proxy %s: %s; connection %d continues without proxy", segment,
@@ -878,26 +885,34 @@ DWORD WINAPI fetchWorker(void* param)
             }
             ++attempt;
             Log::write("install: segment %I64d, attempt %d: %s", segment, attempt, error);
-            if (attempt == 10) {
-                ok = false;
-                break;
-            }
+            if (attempt == 10) break;
             for (int i = 0; i < attempt * 10 && !f.stop && !s_cancel; ++i) Sleep(100);
         }
-        if (!ok || f.stop || s_cancel) {
+        if (f.stop || s_cancel) {
             free(buffer);
-            if (!ok && !f.stop && !s_cancel) {
-                Guard guard(f.lock);
-                _snprintf(f.error, sizeof(f.error), tr(Msg::ArchiveConnectionLost), error);
-                f.stop = 1;
-            }
             break;
         }
-        const int slot = static_cast<int>(segment % kMaxAhead);
-        f.data[slot] = buffer;
-        f.length[slot] = length;
-        InterlockedExchangeAdd(&f.fetchedKB, length / 1024);
-        InterlockedExchange(&f.ready[slot], 1);
+        if (!fetched) {
+            // Out of memory, out of attempts, or another copy arrived first.
+            free(buffer);
+            Guard guard(f.lock);
+            if (!f.schedule->fail(wantedSegment)) continue;   // another copy is in flight or arrived
+            _snprintf(f.error, sizeof(f.error), tr(Msg::ArchiveConnectionLost), error);
+            f.stop = 1;
+            break;
+        }
+        {
+            Guard guard(f.lock);
+            if (!f.schedule->deliver(wantedSegment, SegmentSchedule::Tick{GetTickCount()})) {
+                free(buffer);   // the other copy arrived first
+                continue;
+            }
+            const int slot = static_cast<int>(segment % kMaxAhead);
+            f.data[slot] = buffer;
+            f.length[slot] = length;
+            InterlockedExchangeAdd(&f.fetchedKB, length / 1024);
+            InterlockedExchange(&f.ready[slot], 1);
+        }
     }
     InterlockedDecrement(&f.running);
     return 0;
@@ -946,11 +961,12 @@ bool download(const std::string& url, Download& d, const ResumeState* resume)
     MEMORYSTATUS memory;
     GlobalMemoryStatus(&memory);
     const int freeMB = static_cast<int>(memory.dwAvailPhys >> 20);
-    f->ahead = freeMB - 12 - 8;   // 8 MB: disk buffer, zlib and connections
-    if (f->ahead > kMaxAhead) f->ahead = kMaxAhead;
-    if (f->ahead < kWorkers) f->ahead = kWorkers;
+    int ahead = freeMB - 12 - 8;   // 8 MB: disk buffer, zlib and connections
+    if (ahead > kMaxAhead) ahead = kMaxAhead;
+    if (ahead < kWorkers) ahead = kWorkers;
+    f->schedule = new SegmentSchedule((f->end - f->base + kSegment - 1) / kSegment, ahead);
     Log::write("install: %d connections, %d KB segments, %d ahead (%d MB free memory), up to byte %I64d",
-               kWorkers, kSegment / 1024, f->ahead, freeMB, f->end);
+               kWorkers, kSegment / 1024, ahead, freeMB, f->end);
     // Proxies are chosen in the Network view (A searches, Y turns on); here they are only used.
     if (Settings::proxyOn())
         for (int i = 0; i < Settings::proxyCount(); ++i) f->proxies.push_back(Settings::proxyAt(i));
@@ -1004,7 +1020,7 @@ bool download(const std::string& url, Download& d, const ResumeState* resume)
         free(buffer);
         {
             Guard guard(f->lock);
-            f->consumed = segment + 1;
+            f->schedule->consumed(SegmentSchedule::Segment{segment});
         }
         if (!go) {
             ok = d.enough || d.streamEnd;
@@ -1023,6 +1039,7 @@ bool download(const std::string& url, Download& d, const ResumeState* resume)
     while (f->running) Sleep(20);
     for (int i = 0; i < kMaxAhead; ++i) free(f->data[i]);
     d.fetchedKB = nullptr;
+    delete f->schedule;
     delete f;
     Log::write("install: download finished: ZIP %I64d, ISO %I64d, saved %I64d%s%s", d.consumed, d.position,
                d.parts->written(), d.enough ? ", enough" : "", d.streamEnd ? ", end of ZIP" : "");
